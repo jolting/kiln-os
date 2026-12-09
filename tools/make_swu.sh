@@ -35,12 +35,19 @@
 # PKCS#1.5/SHA-256 signature sw-description.sig, the script ad5x-slot-b.sh
 # (buildroot/package/ad5x-recovery/swupdate), kernel.uimage, rootfs.squashfs.
 # Every artifact has its sha256 in the signed sw-description.
+# Image compatibility (docs/printers.md): the root's boards and codename
+# (its /usr/share/kiln/printer.conf KILN_DT_COMPATIBLE and KILN_DT_KNOWN,
+# its os-release VERSION_CODENAME) go into the script's data as
+# dt_compatible=, dt_known=, codename= (':' between strings); in a .zip as
+# image.meta. ad5x-slot-b.sh refuses the update on a printer whose device
+# tree is another Kiln printer's. A root without a description (older
+# builds) gives no list: the printer then checks the codename only.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 IMG=$REPO/buildroot/output/images
 ROOTFS=$IMG/rootfs.squashfs
 KERNEL=
-NOKERNEL=1 VERSION= OUT= SIGN= FORMAT=swu
+NOKERNEL=1 VERSION= OUT= SIGN= FORMAT=swu META=
 KEY=${AD5X_SWU_KEY:-$HOME/.config/ad5x/swupdate-private.pem}
 SCRIPT=$REPO/buildroot/package/ad5x-recovery/swupdate/ad5x-slot-b.sh
 GEN=$REPO/buildroot/package/ad5x-recovery/swupdate/mk-sw-description.sh
@@ -100,6 +107,16 @@ if [ -x "$US" ] || command -v "$US" >/dev/null; then
 		sed -n '/^VERSION_CODENAME=/{s/^VERSION_CODENAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p;q;}')
 	[ -z "$CODENAME" ] || [ "$CODENAME" = AD5X ] ||
 		die "$ROOTFS is a $CODENAME root, not an AD5X's: no update is made for it"
+	DESC=$("$US" -cat "$ROOTFS" usr/share/kiln/printer.conf 2>/dev/null || true)
+	desc_list() {	# KEY: its strings, ':' between them
+		printf '%s\n' "$DESC" | sed -n "s/^$1=//p" | head -n 1 | tr -d "\"'" |
+			tr -s ' ' ':' | sed 's/^://; s/:$//'
+	}
+	DTL=$(desc_list KILN_DT_COMPATIBLE) DTK=$(desc_list KILN_DT_KNOWN)
+	[ -z "$DTL" ] || META="dt_compatible=$DTL"
+	[ -z "$DTK" ] || META="$META dt_known=$DTK"
+	[ -z "$CODENAME" ] || META="$META codename=$CODENAME"
+	META=${META# }
 fi
 if [ -z "$NOKERNEL" ]; then
 	[ -f "$KERNEL" ] || die "no $KERNEL"
@@ -116,6 +133,7 @@ ZOUT=${OUT%.swu}.zip
 W=$(mktemp -d "${TMPDIR:-/tmp}/make_swu.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 cp "$SCRIPT" "$W/ad5x-slot-b.sh"
+export SWU_META=$META
 ln -s "$(realpath "$ROOTFS")" "$W/rootfs.squashfs"
 FILES="sw-description ad5x-slot-b.sh"
 [ -n "$SIGN" ] && FILES="sw-description sw-description.sig ad5x-slot-b.sh"
@@ -141,11 +159,20 @@ if [ "$FORMAT" != swu ]; then
 	command -v zip >/dev/null || die "zip not installed"
 	echo "Kiln OS main system, version $VERSION" > "$W/version.txt"
 	ZF="rootfs.squashfs"; [ -z "$NOKERNEL" ] && ZF="kernel.uimage $ZF"
+	if [ -n "$META" ]; then
+		printf '%s\n' $META > "$W/image.meta"
+		ZF="$ZF image.meta"
+	fi
 	(cd "$W" && sha256sum $ZF > SHA256SUMS && rm -f "$ZOUT" && \
 		zip -q -0 "$ZOUT" version.txt SHA256SUMS $ZF)
 	echo "make_swu: $ZOUT ($(stat -c %s "$ZOUT") bytes, zip), version $VERSION"
 fi
 echo "  rootfs  $RSIZE bytes  sha256 $RSHA"
+if [ -n "$META" ]; then
+	echo "  image   $META"
+else
+	echo "  image   no board list or codename (an older root, or no unsquashfs): the printer checks nothing"
+fi
 if [ -n "$NOKERNEL" ]; then
 	echo "  no kernel: slot B keeps the printer's own"
 else

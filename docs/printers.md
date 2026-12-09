@@ -49,7 +49,8 @@ and merges it; `tools/check_printers.py` checks it.
 | `KILN_PRINTER` | the printer's id: `BR2_KILN_PRINTER`, its folder names, `KILN_PRINTER` in `lib/printer.sh` |
 | `KILN_NAME` | the printer's name for people |
 | `KILN_CODENAME` | os-release `VERSION_CODENAME` the build writes (a variant's: what `kiln-model` binds) |
-| `KILN_DT_COMPATIBLE` | the first `compatible` string of its 6.6 device tree |
+| `KILN_DT_COMPATIBLE` | its boards: the first `compatible` string of each device tree of Kiln's kernels for it (6.6 first, then mainline's), space-separated |
+| `KILN_DT_KNOWN` | set by no file: `printer-desc.sh` fills it in the merged copy with every description's `KILN_DT_COMPATIBLE` (the strings that tell a board is a Kiln printer's) |
 | `KILN_HAS_<CAP>` | `yes` or `no`: a capability (below) |
 | `KILN_VARIANTS` | the variants found at run time |
 
@@ -80,7 +81,8 @@ Capabilities declared now (`common` says `no` for each; the printer or family sa
 | Reader | When | What |
 |---|---|---|
 | `board/common/post-build.sh` | build | `KILN_CODENAME` into os-release; the merged description into the image (`/usr/share/kiln/printer.conf`), its variants' (`/usr/share/kiln/variants/`) |
-| `lib/printer.sh` | run time | `kiln_has CAP` from `/usr/share/kiln/printer.conf` (no caller in the AD5X image yet; new code uses it instead of a printer name) |
+| `lib/printer.sh` | run time | `kiln_has CAP` from `/usr/share/kiln/printer.conf` (no caller in the AD5X image yet; new code uses it instead of a printer name); `kiln_dt_check`: `KILN_DT_COMPATIBLE` against the running tree |
+| `tools/make_swu.sh`, `ad5x-slot-b.sh`, `c5-install.sh` | update, install | `KILN_DT_COMPATIBLE`, `KILN_DT_KNOWN` of the image against the running tree ("Image compatibility") |
 | `kiln-model` (Creator 5) | each start | its variants' copies (`/usr/share/kiln/variants/`): the unit's description, bound over `printer.conf` |
 | `kiln_os.py` | run time | `has_feature`: a feature tied to a capability (`FEATURE_CAPABILITIES`) is listed and answers only when the description says `yes`; an image without the description keeps the codename rule |
 | `tools/check_printers.py` | test | every declared printer has its pieces, and the description agrees with `Config.in`, the defconfigs, `printer.sh`, `kiln_os.py`, `kiln-model`, `device.toml` and the device trees |
@@ -101,8 +103,9 @@ Capabilities declared now (`common` says `no` for each; the printer or family sa
   chainload, `S06ad5x-modules`), whose tree is Flashforge's; the Creator 5 and the 5 Pro
   share one tree (the variant is found from files, `kiln-model`); the recovery OS and
   older images must keep working. The image's description decides what the image does;
-  the device tree is checked against `KILN_DT_COMPATIBLE` (`check_printers.py` now; at run
-  time, backlog).
+  the device tree is checked against `KILN_DT_COMPATIBLE`: by `check_printers.py` against
+  the trees in this repository, by the writers before they write an image, and logged at
+  run time ("Image compatibility" below).
 - **The variant level is run time only.** The build makes one image per printer; a variant
   (the 5 Pro) is what `kiln-model` finds, and its file says what such a variant can have
   (`kiln-model` still checks each extra). The build writes each variant's merged copy into
@@ -130,25 +133,69 @@ from the same file and with the same code as on a printer whose description says
 build time. The variant file says what a variant can have; the bound copy says what this unit
 has. The AD5X has no variants: its image has no `variants/` folder and nothing binds.
 
-### Image compatibility
+## Image compatibility
 
-Each printer's description lists its boards' device tree `compatible` strings
-(`KILN_DT_COMPATIBLE`: `flashforge,ad5x` for the AD5X, `flashforge,creator5` for the Creator
-5), and the build records every Kiln printer's strings as `KILN_DT_KNOWN` in the image's
-`printer.conf`. A writer compares the image's list with the running board's
-`/proc/device-tree/compatible`:
+OpenWrt's `sysupgrade` checks an image's list of supported boards against the running
+board before it writes anything; Kiln does the same with `KILN_DT_COMPATIBLE`.
 
-- **match**: one of the board's strings is in the image's list;
-- **mismatch**: none is, but one belongs to another Kiln printer: refused;
-- **unknown**: the tree names no Kiln printer (stock's 5.10 says only `ingenic,x2600`, USB
-  test mode, no tree): the codename decides, as before.
+| Printer | `KILN_DT_COMPATIBLE` | Its kernels' trees | Flashforge's 5.10 |
+|---|---|---|---|
+| AD5X | `flashforge,ad5x` | 6.6 `kernel-ingenic66/ad5x.dts` and mainline 7.3 (`kernel-mainline` patch 0028): `"flashforge,ad5x", "ingenic,x2600"` | `ingenic,x2600` only ([install.md](install.md)) |
+| Creator 5 / 5 Pro | `flashforge,creator5` | 6.6 `kernel-ingenic66/creator5.dts` (and `creator5-mcu.dts`, which includes it): `"flashforge,creator5", "ingenic,x2600"`; no mainline tree yet | `ingenic,x2600` only ([creator5/install.md](creator5/install.md)) |
 
-Today the Creator 5 installer (`tools/install/creator5/c5-install.sh`) applies this before it
-writes. At run time `lib/printer.sh`'s `kiln_dt_check` only logs a mismatch (the Creator 5's
-`S05kiln-model`); it refuses nothing, so a hand-made setup is never stranded. The same check in
-the AD5X's update path (the recovery OS's `ad5x-slot-b.sh`, `make_swu.sh` writing the lists
-into the package) is kept on a separate branch: it changes the recovery OS, which every AD5X
-then rewrites once, so it goes in its own pull request.
+**The rule** (`lib/printer.sh` `kiln_dt_verdict LIST KNOWN BOARD`; the update script and the
+Creator 5 installer carry the same few lines, since they run where `printer.sh` isn't:
+on whichever recovery OS is installed, and on stock):
+
+- **match**: one of the board's compatible strings is in the image's list;
+- **mismatch**: none is, but one is in `KILN_DT_KNOWN`, every Kiln printer's strings: the
+  board is another Kiln printer's;
+- **unknown**: the board names no Kiln printer: Flashforge's 5.10 (`ingenic,x2600`
+  only), `/proc/device-tree` unreadable (USB test mode under a stock kernel), or an
+  image or package without a list (every one before this). The codename decides there,
+  as before.
+
+Only a string Kiln's own descriptions define ever refuses: a stock tree with a string Kiln
+doesn't know is "unknown", never a mismatch. `check_printers.py` keeps the lists true: each
+string is the first compatible of one of the printer's trees, each tree's is listed, each
+string is one printer's, `KILN_DT_KNOWN` is the union.
+
+**Where it is recorded**: the image's `/usr/share/kiln/printer.conf` (the merged
+description: `KILN_DT_COMPATIBLE`, `KILN_DT_KNOWN`). `os-release` is not changed (it is an
+AD5X file every client reads). `tools/make_swu.sh` reads both keys and `VERSION_CODENAME`
+from the root and puts them into the update script's data in `sw-description` (signed when
+the update is): `dt_compatible=flashforge,ad5x dt_known=flashforge,ad5x:flashforge,creator5
+codename=AD5X` (`:` between strings: the data is split on blanks); in a `--zip`, as
+`image.meta`.
+
+**What refuses what**:
+
+| Writer | Refuses | Falls back to |
+|---|---|---|
+| `make_swu.sh` (laptop) | a root whose codename isn't `AD5X` (as before: the recovery OS is the AD5X's) | |
+| The update's `ad5x-slot-b.sh` `preinst` (recovery OS, before anything is written; every way in: `ad5x-update`, the drop folder, USB, the touch UI, the web page) | a package whose list doesn't name this board when the board is another Kiln printer's | unknown or no list: a `codename` other than `AD5X` |
+| `ad5x-zip-to-swu` (recovery OS) | an `image.meta` with other keys or characters | a zip without one: no data, as before |
+| `c5-install.sh` (Creator 5, on stock) | an image whose list doesn't name this board when the board is another Kiln printer's | always also `VERSION_CODENAME` `Creator5`, as before (stock's tree names no printer, so on stock this decides) |
+| `lib/printer.sh` `kiln_dt_check` (run time) | nothing: one log line, `MISMATCH` on a mismatch, status 1 | skipped under Flashforge's 5.10 and in USB test mode |
+
+**The AD5X takes every update it takes today.** On its trees (6.6 and 7.3
+`flashforge,ad5x`, 5.10 `ingenic,x2600`, none) a package from before carries no list and
+no codename, and one `make_swu.sh` makes now names `flashforge,ad5x` and `AD5X`: both reach
+the next step of `preinst` exactly as with the script from before
+(`tools/test_image_compat.py`, against `test_image_compat/ad5x-slot-b.sh.fa31a79`). What it
+refuses now is a package for another printer, which `make_swu.sh` never made. The main
+OS's `ad5x-update` stages as before (the check runs in the recovery OS: a refused package
+ends as `*.failed` and the main OS starts again, as for any failed install).
+
+**Run time: logged, not refused.** `kiln_dt_check` compares the image's description with
+the running kernel's tree. The Creator 5's `S05kiln-model` logs it at every start; the
+AD5X image has the function but doesn't call it (no AD5X start script changes; a later
+change can add the line). It refuses nothing: a wrong image can only reach a board through
+a writer, and the writers above refuse it; at run time the kernel is the image's own (the
+AD5X's chainload starts the 6.6 the image carries, the Creator 5's the same), so a mismatch
+means a hand-made setup, where stopping start-up scripts would leave the printer without
+network or screen to fix it. The AD5X's `ad5x_only` gate stays a name test (above); making
+it also refuse on a mismatch is open.
 
 ## The per-printer folders
 
@@ -224,6 +271,8 @@ these files need the same change.
 | `tools/test_printer.sh <printer>`, `tools/tests.list` | done |
 | The description in the image; `kiln_has`; `kiln_os` features from it | done: the AD5X image gains `/usr/share/kiln/printer.conf` and `printer.sh`, `kiln_os.py` change; behavior the same (`test_kiln_os_features.py`, `test_printer_sh.py`) |
 | The dead `Creator5Pro` arms in `S05ad5x-data` | done: text change in the AD5X image, behavior the same (`test_data_setup.py`); `check_printers.py` keeps them out |
+| Image compatibility: `KILN_DT_COMPATIBLE` lists, `KILN_DT_KNOWN`; `make_swu.sh` records them, the update script and `c5-install.sh` refuse another printer's board | done: the recovery OS's update script, its zip conversion and `mk-sw-description.sh` change, every AD5X package taken as before (`test_image_compat.py`, `test_c5_install.py`) |
+| Run-time device-tree check (`kiln_dt_check` in `lib/printer.sh`) | done: logged by the Creator 5's `S05kiln-model`; refuses nothing; not called in the AD5X image |
 | Variants at run time: `kiln-model` binds the unit's description (the variant's, extras as found) over `/usr/share/kiln/printer.conf` | done: Creator 5 image only (`test_kiln_model.sh`); the AD5X image unchanged (no variants) |
 | The Creator 5's start scripts into `board/creator5/init.d/`, its Klipper config install next to them | after the parallel Creator 5 branches merge (they edit those folders) |
 
@@ -236,7 +285,6 @@ Ordered by value for many printers against cost. None of it is built (done items
 |---|---|---|
 | HelixScreen capability defines (`HELIX_KILN_HAS_IFS`, ...) from the description in `helixscreen.mk`, in place of `#ifdef HELIX_KILN_AD5X` in shared patches | Shared patches stop naming the AD5X | Large: 13 shared and 6 AD5X patches; the AD5X binary must stay the same (a define rename only) |
 | Replace the remaining `is_ad5x()` uses in `kiln_os` (Extended memory, IFS image, kernel notice, model), `case $KILN_PRINTER` in `S05ad5x-data` and `ad5x_only` in the AD5X's own scripts with capabilities | The last printer names in shared run-time code | Each changes an AD5X file: one side-by-side test per site; `test_kiln_os.py` is not in this tree |
-| Run-time device-tree check in `lib/printer.sh` (`KILN_DT_COMPATIBLE` against `/proc/device-tree/compatible`, Kiln's kernel only) | Stops an image on the wrong printer before it touches the eMMC | Small; must skip under 5.10 and in USB test mode |
 | Split `ad5x-system` into shared and AD5X parts (MCU firmware, `ad5x-mcu`, flash tools, `slot.sh`, `uboot.sh`, `bootloader.sh`) | The AD5X's tools and firmware stop reaching other images | Medium: the recovery OS installs some of them; same proof as the start scripts |
 | Generate `device.toml` from the description | One source for the port kit too | Small once the kit's fields are mapped; needs djvalic's agreement on the format |
 | Per-printer update channels and image names (`make_swu.sh`, the release server, `kiln_os` update check by `KILN_PRINTER`) | Releases for more than one printer | Medium: the update protocol and server layout change; AD5X compatibility |
@@ -248,7 +296,7 @@ Ordered by value for many printers against cost. None of it is built (done items
 | Kiln OS 2.0 paths (`/usr/lib/kiln`, `/data/kiln`) with compatibility links | Printer-neutral interface | Large: plugins, clients and users' data; migration on update |
 | Fleet management (remote status, staged rollouts) | Hundreds of printers in one place | Large: a server side and an agent protocol |
 | A multi-printer docs site (per-printer sections generated from `docs/<printer>/`) | Users find their printer's pages | Small with the VitePress site |
-| Image compatibility strings (OpenWrt's `sysupgrade` metadata): every image and update package declares the description's `KILN_DT_COMPATIBLE` list; the updater and installers refuse an image whose list doesn't match the running board | A wrong image on a printer becomes impossible, not just unlikely; generalizes `make_swu.sh`'s codename check | Small, with the run-time device-tree check above |
+| The AD5X's `ad5x_only` gate and its installer (`ad5x-install.sh`) on `kiln_dt_check`'s mismatch; the main OS's `ad5x-update` checking a package before it stages it | The wrong image stops before the AD5X's own scripts write the boot flag; no reboot into recovery for a refused package | Small; each changes an AD5X file (side-by-side tests) |
 | Stock-files manifest per printer (LineageOS's `proprietary-files.txt` + `extract-files.sh`): each stock file Kiln reads or restores (board firmware, `IAPCommand`, calibration, kernels) with its source and SHA-256; a script pulls them from a printer or a stock package | Reproducible "back to stock" and port work; nothing of Flashforge's committed | Small |
 | `MAINTAINERS`/`CODEOWNERS` by printer folder and support tiers (LineageOS's charter): official, experimental, community, each with a written checklist of what must work and a named maintainer | Printers can be added without one person owning all of them; clear what "supported" means | Almost none in code; a policy for djvalic to decide |
 | Hardware-in-the-loop lab (KernelCI/LAVA): boot each image on each printer from a stick through the HA plugs and ESP32 serial bridges, check the serial log and the API, power-cycle on a hang | Every image tested on real hardware without hand work; scales with printers | Medium; the plugs and bridges exist (printer 2, the Creator 5) |

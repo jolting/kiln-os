@@ -18,7 +18,8 @@ Both trees are plain copies without git (so the build's commit reads
 without a recovery OS image to include.
 
 Then compares file lists, types, modes, link targets and contents. The
-AD5X's and the recovery OS's must be identical; the files the defconfigs
+AD5X's and the recovery OS's must be identical (but for the reviewed
+entries of AD5X_ALLOWED and RECOVERY_ALLOWED); the files the defconfigs
 name (users table, BusyBox fragment, patch folders) must have the same
 contents. The Creator 5's differences are printed (they are allowed: its
 image isn't released), unless --strict-creator5.
@@ -51,9 +52,12 @@ AD5X_ALLOWED = {
     # tools/test_kiln_os_features.py (kiln_os's features and 409s against
     # the base commit's; kiln_os.py is moonraker.mk's, not staged here)
     "usr/lib/ad5x/printer.sh":
-        "kiln_has added; nothing in the AD5X image calls it",
+        "kiln_has, and the device tree check (kiln_dt_check, kiln_dt_verdict,"
+        " kiln_dt_board, kiln_desc_value) added; nothing in the AD5X image"
+        " calls them (test_printer_sh.py's static check)",
     "usr/share/kiln": "new: the printer description's folder",
-    "usr/share/kiln/printer.conf": "new: the merged printer description",
+    "usr/share/kiln/printer.conf": "new: the merged printer description"
+        " (KILN_DT_COMPATIBLE a list, KILN_DT_KNOWN)",
     # Two dead "Creator5Pro" case arms: lib/printer.sh maps that codename
     # to creator5, so KILN_PRINTER is never Creator5Pro.
     # tools/test_data_setup.py: the AD5X runs as v1.2.1's script.
@@ -69,6 +73,29 @@ AD5X_ALLOWED = {
         "Creator 5 import only (shaper and bed PID as data, tool docks); the"
         " AD5X's path is proven the same by test_unit_cfg.py's recorded AD5X"
         " cases",
+}
+
+# The same for the recovery OS. Image compatibility (docs/printers.md):
+# tools/test_image_compat.py runs the update script's preinst against its
+# copy from before (test_image_compat/ad5x-slot-b.sh.fa31a79) on the
+# AD5X's device trees (6.6, mainline 7.3, Flashforge's 5.10, none) with
+# every package an AD5X takes today and every one make_swu.sh makes of an
+# AD5X root: each is taken as before. The recovery OS's copies serve zips
+# (ad5x-zip-to-swu); a zip without image.meta converts as before.
+RECOVERY_ALLOWED = {
+    "usr/lib/ad5x-recovery/ad5x-slot-b.sh":
+        "preinst refuses a package for another Kiln printer's device tree,"
+        " or with a codename other than AD5X where the tree names none;"
+        " every AD5X package taken as before (test_image_compat.py)",
+    "usr/lib/ad5x-recovery/mk-sw-description.sh":
+        "SWU_META: dt_compatible=, dt_known=, codename= into the script's"
+        " data; without it the same sw-description (test_image_compat.py)",
+    "usr/bin/ad5x-zip-to-swu":
+        "a zip's image.meta into the script's data; AD5X_RECOVERY_LIB for"
+        " tests; a zip without image.meta converts as before",
+    "etc/ad5x-recovery-id":
+        "the recovery OS's content ID follows the three files above (the"
+        " main OS rewrites slot A once, as for any recovery change)",
 }
 
 fails = 0
@@ -394,10 +421,15 @@ def main():
                     print("     " + x)
         ra, _ = stage_recovery(old, tmp)
         rb, _ = stage_recovery(new, tmp)
-        d = diff(listing(ra), listing(rb))
+        la, lb = listing(ra), listing(rb)
+        d = [x for x in diff(la, lb)
+             if x.split(":")[0] not in RECOVERY_ALLOWED]
         check("recovery OS: %d paths, the same list, modes and contents"
-              % len(listing(rb)), not d and len(listing(rb)) > 20,
+              % len(lb), not d and len(lb) > 20,
               "\n".join(d[:60]))
+        for k in sorted(RECOVERY_ALLOWED):
+            if la.get(k) != lb.get(k):
+                print("     allowed: %s (%s)" % (k, RECOVERY_ALLOWED[k]))
     finally:
         shutil.rmtree(tmp)
     print("%d failed" % fails if fails else "all passed")

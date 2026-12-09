@@ -104,7 +104,17 @@ rescue-system updater that writes the *other* slot (B):
   before. SWUpdate deletes the unpacked files after each install; whatever a
   power cut leaves is deleted at the next start of `S70swupdate`. The
   control and progress sockets stay in `/tmp` (`swupdate.config`).
-  Then the script's `preinst` step runs: it requires running from slot A,
+  Then the script's `preinst` step runs. First the image's boards
+  ([printers.md](printers.md), "Image compatibility"): `make_swu.sh` puts
+  the root's `KILN_DT_COMPATIBLE`, `KILN_DT_KNOWN` and `VERSION_CODENAME`
+  into the script's data (`dt_compatible=`, `dt_known=`, `codename=`); the
+  update is refused when this printer's `/proc/device-tree/compatible` is
+  another Kiln printer's board (one of `dt_known`, none of
+  `dt_compatible`), and, where the tree names no Kiln printer (Flashforge's
+  5.10 says only `ingenic,x2600`) or the package has no list (every package
+  before this), only for a codename other than `AD5X`. Every package an
+  AD5X takes today is taken as before (`tools/test_image_compat.py`). Then
+  it requires running from slot A,
   checks that `rootfs2`/`kernel2`/`ota` match the SPL table and that the
   by-partlabel links point at them, refuses a mounted rootfs2, and points the
   flag at A. An update without a kernel (the normal case, releases carry
@@ -856,6 +866,9 @@ ad5x-main-VERSION.zip
   SHA256SUMS         sha256 of the files below
   kernel.uimage      only in private updates (make_swu.sh -k); releases have none
   rootfs.squashfs    the main OS
+  image.meta         the root's boards and codename (dt_compatible=, dt_known=,
+                     codename= lines; listed in SHA256SUMS); none for a root
+                     without a printer description
 ```
 
 The recovery OS takes it everywhere a `.swu` goes except SWUpdate's own web
@@ -864,7 +877,11 @@ the touch UI, `ad5x-swu-apply FILE.zip`, and the main OS's `ad5x-update
 FILE.zip`. `ad5x-zip-to-swu` unpacks it under `/data/ad5x/update/.work`,
 checks `SHA256SUMS`, and packs the same `sw-description` (shared generator
 `swupdate/mk-sw-description.sh`) and install script a laptop-built `.swu`
-has, so both formats install the same way. Needs BusyBox `cpio -o`
+has, so both formats install the same way; `image.meta`'s three keys
+become the script's data (only those keys and the characters
+`A-Za-z0-9,._+:-`, else the zip is refused: the data reaches a shell). A
+recovery OS from before this ignores `image.meta`; its zips install
+without the board check, as before. Needs BusyBox `cpio -o`
 (`board/ad5x-recovery/busybox.fragment`).
 
 ## Install log (the developer's printer, 2026-10-16)

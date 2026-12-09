@@ -4,8 +4,19 @@
 #   ad5x-slot-b.sh preinst|postinst|postfailure [key=value...]
 # The key=values come from the signed sw-description ("data"):
 #   rootfs_size= rootfs_sha256= [kernel_size= kernel_sha256=]
+#   [dt_compatible= dt_known= codename=]  the root's boards (its printer
+#   description's KILN_DT_COMPATIBLE and KILN_DT_KNOWN, ':' between the
+#   strings) and VERSION_CODENAME (tools/make_swu.sh; packages before them
+#   have none)
 #
-# preinst      we run from slot A (rootfs, p2); rootfs2/kernel2/ota match
+# preinst      first the image's boards against this printer's device tree
+#              (docs/printers.md, "Image compatibility"): refused when
+#              this board is another Kiln printer's (one of dt_known, none
+#              of dt_compatible); when the tree names no Kiln printer
+#              (Flashforge's 5.10 says only ingenic,x2600; unreadable) or
+#              the package has no list, refused only for a codename other
+#              than AD5X (tools/make_swu.sh's check). Then:
+#              we run from slot A (rootfs, p2); rootfs2/kernel2/ota match
 #              the SPL's partition table; rootfs2 isn't mounted; an update
 #              without a kernel (the normal case: releases carry none) needs
 #              a uImage already in kernel2 (the printer's own stock kernel),
@@ -23,13 +34,41 @@ phase=$1; shift
 for kv in "$@"; do
 	case "$kv" in
 	rootfs_size=*|rootfs_sha256=*|kernel_size=*|kernel_sha256=*) eval "${kv%%=*}=\${kv#*=}" ;;
+	dt_compatible=*|dt_known=*|codename=*) eval "${kv%%=*}=\${kv#*=}" ;;
 	esac
 done
 say() { echo "ad5x-slot-b $phase: $*"; }
 fail() { echo "ad5x-slot-b $phase: FAILED: $*" >&2; ad5x-bootlog "swu $phase failed: $*" 2>/dev/null; exit 1; }
+# swu_dt_verdict LIST KNOWN BOARD: match, mismatch or unknown, as
+# lib/printer.sh's kiln_dt_verdict (this script runs on whichever recovery
+# OS is installed, so it carries its own; tools/test_image_compat.py
+# checks that they agree)
+swu_dt_verdict() {
+	for _s in $3; do
+		case " $1 " in *" $_s "*) echo match; return 0 ;; esac
+	done
+	for _s in $3; do
+		case " $2 " in *" $_s "*) echo mismatch; return 1 ;; esac
+	done
+	echo unknown
+	return 2
+}
 
 case "$phase" in
 preinst)
+	board=$(tr '\000' ' ' 2>/dev/null < "${AD5X_DT:-/proc/device-tree}/compatible" |
+		tr -cd 'A-Za-z0-9,._+ -' | sed 's/^ *//; s/ *$//; s/  */ /g')
+	verdict=none
+	if [ -n "${dt_compatible:-}" ]; then
+		dt_compatible=$(echo "$dt_compatible" | tr ':' ' ')
+		verdict=$(swu_dt_verdict "$dt_compatible" "$(echo "${dt_known:-}" | tr ':' ' ')" "$board")
+	fi
+	case $verdict in
+	match) say "device tree '$board': one of this update's boards ($dt_compatible)" ;;
+	mismatch) fail "this update is for $dt_compatible; this printer's device tree is '$board', another printer's" ;;
+	*)	[ -z "${codename:-}" ] || [ "$codename" = AD5X ] ||
+			fail "this update is a $codename root, not an AD5X's (device tree '${board:-unreadable}')" ;;
+	esac
 	[ "$(rc_slot)" = A ] || fail "not running from slot A (root $(rc_root))"
 	# Return to Flashforge firmware (ad5x-return-stock) left unfinished:
 	# finish it, or drop its record (ad5x-return-stock --forget)
