@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""The touchscreen held at power on (board/flashforge/ad5x/touchhold.h and
+"""The touchscreen held at power on (board/flashforge/common/touchhold.h and
 the touch rule in bootlogic.c), on the laptop.
 
 Builds ad5x_start_cli.c and bootlogic_cli.c against a U-Boot tree with
@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.environ.get("WORK",
                       os.path.expanduser("~/workspace/u-boot-ad5x-build"))
 USRC = os.environ.get("USRC", os.path.join(WORK, "u-boot-2026.10"))
-BOARD = os.path.join(USRC, "board/flashforge/ad5x")
+BOARD = os.path.join(USRC, "board/flashforge/common")
 MACH = os.path.join(USRC, "arch/mips/mach-jz47xx/include/mach")
 
 fails = 0

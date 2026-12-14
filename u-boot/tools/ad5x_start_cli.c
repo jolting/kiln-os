@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 /*
  * Host driver for the start-up hand-offs (mach/ad5x_start.h), U-Boot
- * proper's stop key (board/flashforge/ad5x/stopkey.h), the touchscreen
+ * proper's stop key (board/flashforge/common/stopkey.h), the touchscreen
  * held at power on (touchhold.h) and the X2600
  * variant decision (mach/x2600_ram.h), for test_ad5x_start.py. One command per line on stdin, one answer line each
  * (flushed, so the test can talk to it):

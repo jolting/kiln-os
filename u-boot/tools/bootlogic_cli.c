@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /*
- * Host driver for board/flashforge/ad5x/bootlogic.c (test_bootlogic.py).
+ * Host driver for board/flashforge/common/bootlogic.c (test_bootlogic.py).
  *
  *   bootlogic_cli decide    inputs as "key value" lines on stdin, the
  *                           decision as "key value" lines on stdout, then
