@@ -1194,11 +1194,12 @@ in its plugin.cfg) and replaces the load macros (`docs/plugin-api.md`, "A plugin
 the filament").
 
 **Filament inserted.** Each `filament_t<n>` also has `insert_gcode: _KILN_FILAMENT_INSERTED
-TOOL=<n>` (Klipper runs it only when no print is running). It shows a dialog on the screen
-(Klipper's `action:prompt`, as `TOOL_RECOVER`'s): *Load and purge* (`LOAD_FILAMENT`), *Purge
+TOOL=<n>` (Klipper runs it only when no print is running). Outside a print it is a console line
+(`ask_idle: 1` in the macro asks there too). During a pause, for the paused print's tool, it
+shows a dialog on the screen (Klipper's `action:prompt`, as `TOOL_RECOVER`'s): *Load and purge* (`LOAD_FILAMENT`), *Purge
 only* (`PURGE_FILAMENT`, for filament already in the nozzle) or *Not now*. Nothing moves or
-heats until a button is pressed. During a pause only for the paused print's tool; another
-tool's insert is a console line.
+heats until a button is pressed. A new spool put in between prints still needs
+`LOAD_FILAMENT`: a print start's 20 mm purge doesn't bring it all the way to the nozzle.
 
 ### Tool changes in a print
 

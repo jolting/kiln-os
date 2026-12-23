@@ -1859,6 +1859,22 @@ for cmd, wiper, wipes in (("LOAD_FILAMENT T=0", PAD, True),
           and (not wipes or ("M106 S255" in lines(s, 'M106')
                              and lines(s, 'M106')[-1] == "M106 S0")))
 
+# --- Filament inserted: asked about only for the paused print's tool --------
+for state, ps_tool, ask, asks in (('complete', -1, 0, False),
+                                  ('standby', -1, 1, True),
+                                  ('paused', 1, 0, True),
+                                  ('paused', 2, 0, False),
+                                  ('printing', -1, 0, False)):
+    s = Sim()
+    s.state = state
+    s.macros['_KILN_PAUSE_STATE']['variables']['tool'] = ps_tool
+    s.macros['_KILN_FILAMENT_INSERTED']['variables']['ask_idle'] = ask
+    err = attempt(s, "_KILN_FILAMENT_INSERTED TOOL=1")
+    shown = any("prompt_show" in ln for ln, c, p in s.log)
+    check("T1 filament in, %s (print's tool %d), ask_idle %d: %s (%s)"
+          % (state, ps_tool, ask, "asks" if asks else "no dialog", err),
+          err is None and shown == asks)
+
 # --- The travel speed ([kiln_travel]) ---------------------------------------
 def xy_feeds(sim):
     """F of every X/Y G1 that names one (mm/min)"""
