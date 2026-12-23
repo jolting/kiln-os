@@ -735,28 +735,33 @@ asked each: 18.2 pushed 95, 17.29 pushed 105 and 106. The two don't agree with e
 One extruder motor drives every tool, so the value holds for all four. T3 cooled from 221 C to 47 C in 334 s with its hotend fan, then `UNSELECT_TOOL` put
 it back.
 
-**Extruder gearing: probably 7.5:1 and about 21 mm a turn** (2026-12-23; not confirmed, nobody has
-counted the teeth). The config's `gear_ratio: 6.5:1` is stock's. Only `rotation_distance` divided by
-`gear_ratio` is calibrated: the filament one motor turn pushes, 18.2 / 6.5 = 2.800 mm. How far the last
-gear feeds in one of its own turns doesn't follow from that. Three readings fit 7.5:1:
+**Extruder gearing: 7.5:1, 21.0 mm a turn** (measured on one Creator 5 Pro, 2026-12-23). The config's
+`gear_ratio: 6.5:1` is stock's. Only `rotation_distance` divided by `gear_ratio` is calibrated: the
+filament one motor turn pushes, 18.2 / 6.5 = 2.800 mm. The gear itself was filmed on the carriage, with no
+tool, turned cold with `FORCE_MOVE STEPPER=extruder`: the shaft that drives the tools goes round once
+per 20.98 mm (150 s of video, 392 mm). After each of ten moves of 21.0 mm it stood as before, after 18.2 mm
+it didn't. The reduction is all on the carriage. Two other readings agree:
 
 | Reading | Value | With 7.5:1 | With 6.5:1 |
 |---|---|---|---|
-| Bands on printed walls (T0, PETG) repeat every | 20.95 mm of filament | one turn of the last gear, 2.793 mm per motor turn (0.2 % under the calibration) | 1.15 turns; 3.223 mm (15 % over) |
-| `rotation_distance` in an OpenCreator config (opencreator-tunnel) until 2026-10-25 | 21.065 | 2.809 mm (0.3 % over) | 3.241 mm (16 % over) |
+| Bands on printed walls (PETG) repeat every | 20.95-21.04 mm of filament | one turn | 1.15 turns |
+| `rotation_distance` in an OpenCreator config (opencreator-tunnel) until 2026-10-25 | 21.065 | 2.809 mm per motor turn (0.3 % over) | 3.241 mm (16 % over) |
 | The value there since, and stock's | 19.15 | 2.553 mm (9 % under) | 2.946 mm (5 % over) |
 
-So 21.065 may have been the real distance per turn, lowered later to make up for the ratio; the change
-gives no reason. The bands were read from photos of two prints: a 256 mm wall (288 layers of 43-62 s,
-which tells filament from time: R² 0.21-0.23 for the filament, 0.10 for the best repeat in time) and a
-60 x 16 x 24 mm box (9.5 mm of filament a layer: a repeat every 2.20 layers, 2.205 expected). They are
-not the nozzle's temperature (standard deviation 0.3 °C, no steady swing), the Z hops (the same with and
-without) or the commanded steps (even within 0.01 % in the simulator). What feeds unevenly once a turn
-isn't known yet.
+So 21.065 was probably the real distance per turn, lowered later to make up for the ratio; the change
+gives no reason.
 
-`gear_ratio: 7.5:1` with `rotation_distance: 21.0` would push the same 2.800 mm, so it changes no print.
-The config stays at 6.5:1 and 18.2 until the ratio is confirmed. Anything that needs the gear's position
-within its turn should use 21 mm, not 18.2.
+The extruder feeds unevenly once per turn: that is what the bands are. They were read from photos of three
+prints: a 256 mm wall (288 layers of 43-62 s, which tells filament from time: R² 0.21-0.23 for the
+filament, 0.10 for the best repeat in time) and two 60 x 16 x 24 mm boxes (9.5 mm of filament a layer: a
+repeat every 2.20 and 2.215 layers, 2.205 expected). They show in light along the wall, hardly in light
+from the front. They are not the nozzle's temperature (standard deviation 0.3 °C, no steady swing), the Z
+hops (the same with and without) or the commanded steps (even within 0.01 % in the simulator). In the
+video the end of the drive shaft wobbles once a turn, by 3 % of its screw head's radius: a likely cause,
+not a proven one.
+
+`gear_ratio: 7.5:1` with `rotation_distance: 21.0` pushes the same 2.800 mm as the config's 6.5:1 and
+18.2. Anything that needs the gear's position within its turn has to use 21.0 mm.
 
 **Filament sensors.** Each tool has a filament switch (`filament_t<n>`, filament present) and a
 motion sensor (`motion_t<n>`, a wheel the filament turns). The motion sensors follow
