@@ -6,7 +6,8 @@ set up, PLAN=1, the run, refusals: not homed, no tool, axis limits,
 keep-out), and the setup step
 driven by scripted answers (kind, jog to start and end, lower to touch,
 test, save; no wiper; jogs refused by keep-out and z_min; X/Y jogs at
-jog_speed).
+jog_speed), and a pad beside the purge spot (its path, the bed only down,
+keep-out, TRACE=1, the setup by its corners).
 
 usage: python3 tools/test_kiln_nozzle_wipe.py
 """
@@ -657,6 +658,132 @@ check("FIND=: refused with no tool on, nothing homed (%s)" % (err,),
       err and "tool" in err and "G28 X Y" not in p.ran)
 err = wiper_cmd(p, FIND='touch')
 check("FIND=TOUCH refused (Z can't be found by hand)", err is not None)
+
+# --- A pad beside the purge spot -------------------------------------------
+# The Creator 5's areas and spot; T1's tool offset
+C5 = {'keep_out': "\n256, -10, 400, 255\n276, 240, 400, 270",
+      'pad_from': 'purge_box'}
+OPEN = dict(C5, keep_out="\n276, 240, 400, 270")
+PAD = {'kind': 'pad', 'x': 267., 'y': 246., 'direction': 'y', 'length': 12.,
+       'strokes': 25, 'step': .0625}
+
+
+def pad_make(saved=None, options=C5, spot=(274., 255.), answers=None, **kw):
+    p = Printer(saved=saved, **kw)
+    p.pos = [spot[0], spot[1], 5.]
+    p.objects['purge_box'] = types.SimpleNamespace(
+        get_status=lambda t: {'x': spot[0], 'y': spot[1]})
+    if answers is not None:
+        p.objects['kiln_setup'] = Setup(p, answers)
+    opts = dict(OPTS)
+    opts.update(options)
+    mod = nw.load_config(Section(p, opts))
+    for cb in p.handlers.get("klippy:connect", []):
+        cb()
+    return p, mod
+
+
+def xy(lines):
+    return [tuple(float(w[1:]) for w in ln.split()[1:3])
+            for ln in lines if ln.startswith("G1 X")]
+
+
+check("pad: the rectangle", nw.pad_rect(PAD) == (265.5, 246., 267., 258.))
+for n in (1, 2, 3, 24, 25):
+    pts = nw.pad_points(dict(PAD, strokes=n), (274., 255.))
+    check("pad, %d strokes: ends at the corner nearest the spot, moves along"
+          " one axis at a time" % n,
+          pts[-1] == (267., 258.) and len(pts) == 2 * n
+          and all((a[0] == b[0]) != (a[1] == b[1])
+                  for a, b in zip(pts, pts[1:])))
+check("pad: starts on the side far from the spot",
+      nw.pad_points(PAD, (274., 255.))[0] == (265.5, 246.))
+c = nw.pad_corners((265.5, 258.), (267., 246.), 25)
+check("pad: any two opposite corners give the same pad",
+      all(nw.pad_corners(a, b, 25) == c for a, b in (
+          ((267., 246.), (265.5, 258.)), ((265.5, 246.), (267., 258.)),
+          ((267., 258.), (265.5, 246.)))) and dict(PAD, **c) == PAD)
+c = nw.pad_corners((240., 250.), (265., 258.), 25)
+check("pad: long side along X",
+      c['direction'] == 'x'
+      and nw.pad_rect(dict(c, strokes=25))[::2] == (240., 265.))
+w = nw.wiper_fields(PAD)[0]
+check("pad: read back without z, 40 strokes at most",
+      w is not None and nw.wiper_fields(dict(PAD, strokes=40))[0]
+      and nw.wiper_fields(dict(PAD, strokes=41))[0] is None
+      and nw.wiper_fields(dict(STRIP, strokes=21))[0] is None)
+
+p, mod = pad_make(saved=PAD)
+err = run(p)
+check("pad in the C5's keep-out: refused, nothing moves (%s)" % (err,),
+      err and "keep-out" in err and not p.ran)
+p, mod = pad_make(saved=PAD, options=OPEN)
+p.origin = V(-.146, .18, 3.119)
+p.pos = [274.146, 254.82, 5.]
+err = run(p)
+path = xy(p.ran)
+check("pad: X first, X last, at the spot's Y, tool offset counted (%s)"
+      % (err,), err is None and path[0] == (265.5, 254.82)
+      and path[-2:] == [(267., 254.82), (274.146, 254.82)])
+check("pad: no Z at all with the bed low enough",
+      not any("Z" in ln for ln in p.ran if ln.startswith("G1")))
+check("pad: never a slanted move", all(
+    a[0] == b[0] or a[1] == b[1]
+    for a, b in zip([(274.146, 254.82)] + path, path)))
+check("pad: ends where it started", p.pos == [274.146, 254.82, 5.])
+p, mod = pad_make(saved=PAD, options=OPEN)
+p.pos[2] = .3
+run(p)
+z = [ln for ln in p.ran if "Z" in ln and ln.startswith("G1")]
+check("pad: the bed goes down to 2 first, once (%s)" % z,
+      len(z) == 1 and z[0].startswith("G1 Z2.000")
+      and p.ran.index(z[0]) < p.ran.index(
+          next(ln for ln in p.ran if ln.startswith("G1 X"))))
+p, mod = pad_make(saved=PAD, options=OPEN)
+run(p, TRACE=1)
+check("pad: TRACE=1 at 10 mm/s all the way", all(
+    ln.endswith("F600") for ln in p.ran if ln.startswith("G1")))
+p, mod = pad_make(saved=PAD, options=dict(OPEN, travel_gcode="WAY X={x} Y={y}"))
+p.pos = [100., 100., 5.]
+run(p)
+check("pad: from elsewhere by the printer's safe way first",
+      [ln for ln in p.ran if ln.startswith(("WAY", "G1"))][0]
+      == "WAY X=274.0 Y=255.0")
+p, mod = pad_make(saved=dict(PAD, x=272.), options=OPEN)
+err = run(p)
+check("pad too near the purge spot refused (%s)" % (err,),
+      err and "from the purge spot" in err and not p.ran)
+p, mod = make(saved=PAD)
+err = run(p)
+check("pad without pad_from refused (%s)" % (err,),
+      err and "no purge spot" in err)
+p, mod = make(saved=STRIP)
+check("TRACE=1 refused for other kinds", run(p, TRACE=1) and not p.ran)
+
+p, mod = pad_make(saved=STRIP, options=OPEN)
+err = wiper_cmd(p, KIND='pad')
+check("KIND=pad doesn't keep the old wiper's place (%s)" % (mod.draft,),
+      err is None and mod.wiper['kind'] == 'silicone'
+      and 'x' not in mod.draft)
+p.pos = [265.5, 258., 5.]
+err = wiper_cmd(p, HERE='start')
+p.pos = [267., 246., 5.]
+err = err or wiper_cmd(p, HERE='end')
+check("pad by HERE=START and HERE=END (%s)" % (mod.wiper,),
+      err is None and mod.wiper == dict(PAD, z=0.))
+check("HERE=TOUCH refused for a pad", wiper_cmd(p, HERE='touch') is not None)
+
+p, mod = pad_make(options=OPEN, answers=[
+    "pad", "size", "xm", "xm", "xm", "xm", "xm", "xm", "xm", "here",
+    "size", "xm", "xm", "ym", "ym", "ym", "ym", "here", "trace", "test", "save"])
+p.pos = [274., 255., 30.]
+mod._step({})
+s = p.objects['kiln_setup']
+check("setup: a pad by its corners, no wipe height (%s)" % (mod.wiper,),
+      [round(v, 3) for v in nw.pad_rect(mod.wiper)]
+      == [265., 251., 267., 255.]
+      and "Wipe height" not in s.asked and s.done)
+check("setup: the bed never comes up (from Z 30)", p.pos[2] == 30.)
 
 print("all passed" if not fails else "%d failed" % fails)
 sys.exit(1 if fails else 0)
