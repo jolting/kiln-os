@@ -1819,6 +1819,45 @@ err = attempt(s, "_KILN_PURGE_WIPE")
 check("wipe with no PRINT_Z (print start): wipes", err is None
       and first(s, 'KILN_NOZZLE_WIPE') is not None)
 
+# --- With a pad set up: one purge routine everywhere ------------------------
+PAD = {'kind': 'pad', 'x': 262., 'y': 255., 'z': 0., 'direction': 'x',
+       'length': 8., 'strokes': 10, 'step': .211111}
+s = Sim()
+s.wiper = PAD
+err = attempt(s, "_KILN_PURGE_WIPE PRINT_Z=150")
+check("pad: wiped whatever the print's height (%s)" % (err,), err is None
+      and first(s, 'KILN_NOZZLE_WIPE') is not None)
+for wiper, extra, mm in ((PAD, "", 20.), (None, "", 0.), (PAD, " PURGE=0", 0.),
+                         (PAD, " PURGE=35", 35.)):
+    s = Sim()
+    s.wiper = wiper
+    err = attempt(s, START + extra)
+    got = [ln for ln, c, p in s.log if c == '_KILN_START_PURGE']
+    wiped = first(s, 'KILN_NOZZLE_WIPE') is not None
+    check("PRINT_START%s %s a pad: purges %g mm (%s, %s)"
+          % (extra, "with" if wiper else "without", mm, got, err),
+          err is None and len(got) == 1 and float(
+              got[0].split('MM=')[1].split()[0]) == mm
+          and wiped == (mm > 0))
+for cmd, wiper, wipes in (("LOAD_FILAMENT T=0", PAD, True),
+                          ("PURGE_FILAMENT T=0", PAD, True),
+                          ("UNLOAD_FILAMENT T=0", PAD, False),
+                          ("PURGE_FILAMENT T=0", None, False),
+                          ("PURGE_FILAMENT T=0", dict(PAD, kind='silicone',
+                                                      z=8.), False)):
+    s = Sim()
+    s.state = 'complete'
+    s.wiper = wiper
+    err = attempt(s, cmd)
+    i = first(s, 'KILN_NOZZLE_WIPE')
+    check("%s, wiper %s: %s, the heater off (%s)"
+          % (cmd, wiper and wiper['kind'], "cooled and wiped" if wipes
+             else "no wipe", err),
+          err is None and (i is not None) == wipes
+          and s.targets['extruder'] == 0.
+          and (not wipes or ("M106 S255" in lines(s, 'M106')
+                             and lines(s, 'M106')[-1] == "M106 S0")))
+
 # --- The travel speed ([kiln_travel]) ---------------------------------------
 def xy_feeds(sim):
     """F of every X/Y G1 that names one (mm/min)"""
