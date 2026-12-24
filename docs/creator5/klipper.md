@@ -169,7 +169,7 @@ Two more facts about the stock main board firmware, for anyone adding to the con
 | `[stepper_x]` PJ4-6, `[stepper_y]` PJ0-2, endstops PA15 and `!eboard:PA15` | Kiln's firmware's virtual pins `motor0_*`, `motor1_*`; same switches | `homing_speed` 40 (stock 80) |
 | `[stepper_z]` PJ8-10, 8 mm, 2.4:1, `position_min` -10, `position_max` 270 | `motor2_*`, the same screw; -2 to 250 | Homes on the probe pin ([below](#main-board-firmware)) |
 | `[mclib stepper_*]` (Flashforge module) | `[creator5_motor stepper_*]` (ours, for Kiln's firmware): X/Y closed loop (`mode: hybrid`) at 1.8/1.0 A with this printer's bench motor values, Z open loop at 1.0/1.0 A | `creator5_mclib` (next section) set up stock's firmware; no config uses it now |
-| `[safe_z_home] pin: PJ11` (Flashforge's own option: Z homes on the stall flag) | `[safe_z_home]` at stock's X130 Y130 on the probe pin, in `probe-stock.cfg`; wrappers there refuse Z homing and probing with a tool on the carriage (its nozzle sits below the pin). Without a probe, `z-no-probe.cfg`'s `[homing_override]` refuses Z | No stall homing ([Deliberately not copied](#deliberately-not-copied)) |
+| `[safe_z_home] pin: PJ11` (Flashforge's own option: the lift before homing, with Z's position unknown, ends early when Z stalls, so a bed already at the bottom isn't pushed on; Z itself homes on the probe pin) | `[safe_z_home]` at stock's X130 Y130 on the probe pin, in `probe-stock.cfg`; wrappers there refuse Z homing and probing with a tool on the carriage (its nozzle sits below the pin). Without a probe, `z-no-probe.cfg`'s `[homing_override]` refuses Z | The lift with an unknown Z doesn't watch for a stall ([Deliberately not copied](#deliberately-not-copied)) |
 | `[probe] pin: ^!eboard:PG0` + `[ff_eddy eboard]` | `[probe]` in `probe-stock.cfg`, on the stock toolhead firmware only; `ff_eddy` left out | Z's endstop and `PROBE`. PG0 is a pin only the stock toolhead firmware provides ([below](#the-probe-and-the-toolhead-firmware)) |
 | `[bed_mesh]` (`printer.mesh.cfg`), stock's mesh in `SAVE_CONFIG` | `[bed_mesh]` with stock's layout; stock's mesh as the `default` profile | Holds the mesh only: nothing can measure one yet ([below](#stock-calibration)) |
 | `[input_shaper]` values in `SAVE_CONFIG` | Kept as data only in `unit.cfg`, commented out: not active | Measured under stock's motor control; [below](#stock-calibration) |
@@ -292,7 +292,7 @@ Where it differs from stock's host module, and why:
   switches. Our first draft sent stock's 24 000 000 as "off"; it now sends 0, which is off
   rather than always on. A set threshold is scaled once (0.6 A as 600). The published stall
   bit also waits for a gate counter, which doesn't change any of this.
-- **Stall detection off on Z.** Stock sets 0.6 A on Z and homes Z on the stall flag (PJ11).
+- **Stall detection off on Z.** Stock sets 0.6 on Z and stops the lift before homing on the stall flag (PJ11).
   The draft doesn't use stall detection anywhere.
 - **No homing on a stall flag.** A stepper whose `endstop_pin` is one of the firmware's stall
   flags (main board PJ3, PJ7, PJ11) is a config error. X and Y home on their switches.
@@ -1350,7 +1350,8 @@ the bed only, then one tool.
   ([opencreator-and-kiln-os.md](opencreator-and-kiln-os.md)).
 - **Stock's widened limits**: `min_temp: -200`, `min_extrude_temp: -200`, the runaway checks
   at 4000 s, the hotends' 24 V left on after a shutdown.
-- **Stall-only Z homing** (`safe_z_home pin: PJ11`).
+- **The stall stop of the lift before homing** (`safe_z_home pin: PJ11`): Kiln has no stall
+  detection yet, so that lift is blind.
 - **`ff_eddy`**: a GPL module, but it drives Flashforge's own probe commands on the boards'
   stock firmware; the probe gets mapped on mainline instead (open questions).
 

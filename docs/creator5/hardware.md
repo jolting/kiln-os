@@ -129,7 +129,7 @@ Pins on the GD32 (GD32 port names), from the stock configuration:
 | PJ0, PJ1, PJ2 | Step, direction, enable of the motor configured as `stepper_y` |
 | PJ4, PJ5, PJ6 | Step, direction, enable of the motor configured as `stepper_x` |
 | PJ8, PJ9, PJ10 | Step, direction, enable of Z (2.4:1 gear) |
-| PJ3, PJ7, PJ11 | The motor control's stall flags (of the PJ0, PJ4 and PJ8 motors), read as endstops; the board's pin aliases name them the X, Y and Z endstops; PJ11 is used by stock's Z homing |
+| PJ3, PJ7, PJ11 | The motor control's stall flags (of the PJ0, PJ4 and PJ8 motors), read as endstops; the board's pin aliases name them the X, Y and Z endstops; stock uses PJ11 to end the lift before homing, not to home Z (its `safe_z_home.py`) |
 | PJ12, PJ13, PJ14 | Step, direction, enable of the firmware's `extruder` motor, unused on the Creator 5 (no stall flag) |
 | PA15 | X endstop |
 | PH2, PH3 | Named `enable_pin_tmc_x` and `enable_pin_tmc_y`, held low; writing them sets the motor control's two step-inhibit flags (steps pass only while both are 0) |
