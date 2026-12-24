@@ -1246,8 +1246,20 @@ of it heating the new tool from cold to 240 C.
 **Preheat in the dock.** A docked tool given a temperature (the file's `M104 T<n> S<C>` before
 its change, OrcaSlicer's preheat, or the screen) heats to it in its dock, whose nozzle holder
 stops the ooze, so the change finds it hot and skips the purge spot. Kiln doesn't time it out
-or turn it back down; the slicer's `M104` does (`S0`, or its standby temperature). Not yet tried
-on the printer.
+or turn it back down; the slicer's `M104` does (`S0`, or its standby temperature).
+
+**OrcaSlicer's ooze prevention** sends two of its commands to the tool still in use, and
+`kiln_tools` reads them when that tool leaves. `M104 S165 T1` just before `T3`, nothing printed
+since: T1's standby temperature, not its print temperature (kept, it made T1's next pick-up wait
+until the nozzle had cooled to 165 C, then heat again). `M104 S245 T3` while T3 prints at 245, up
+to two minutes before it leaves: the preheat for its next turn, sent early because the tool in
+between prints for less than `preheat_time`; T3 stays hot in its dock.
+
+**The wait** ends `within` (3 C) of the new tool's temperature, and the file's own `M109` to the
+same temperature after the change adds none. Klipper's `M109` waits until the PID has settled
+(1 C and almost no slope): on the bench printer about 35 s after the nozzle was hot. With all
+three (2026-12-23, a four-color print, PETG at 245 C, idle 170 C): 13-15 s a change instead of
+67 s, 9 s with `dock_speed` 40 (cold).
 
 **Heat for cleaning.** Take a tool out of its dock and set its temperature on the screen (tap
 the nozzle temperature, pick the tool in the temperature graph's tool row, then a preset or a

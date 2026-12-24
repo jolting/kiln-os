@@ -284,6 +284,10 @@ class Heaters:
 
 class Toolhead:
     active = 'extruder'     # Klipper's after a start
+    e = 0.                  # mm extruded
+
+    def get_position(self):
+        return [0., 0., 0., self.e]
 
     def get_last_move_time(self):
         return 0.
@@ -938,6 +942,103 @@ try:
 except ConfigError:
     ok = True
 check("PA config: two values for four hotends refused", ok)
+
+# --- Tool changes from a slicer's file (OrcaSlicer, ooze prevention) --------
+
+
+def printing(tool=3, temp=245.):
+    """tool in use at its print temperature, the others at 170 in the docks"""
+    p, mod = make()
+    p.mount(tool)
+    for n in range(4):
+        h = p.heater_objs['extruder' + (str(n) if n else '')]
+        h.temp = h.target = temp if n == tool else 170.
+        mod.tool_temps[n], mod.idle_temps[n] = temp, 170.
+    return p, mod
+
+
+def waited(p, **params):
+    t = p.reactor.t
+    err = run(p, "KILN_TOOL_TEMP", **params)
+    return err, p.reactor.t - t
+
+
+def never_settles(p, name):
+    """A PID that swings around its target: Klipper's settled test holds
+    it back long after the nozzle is hot"""
+    left = [40]
+
+    def busy(eventtime):
+        left[0] -= 1
+        return left[0] > 0
+    p.heater_objs[name].check_busy = busy
+
+
+p, mod = printing(1)
+never_settles(p, 'extruder1')
+p.heater_objs['extruder1'].temp = 170.
+err, t = waited(p, T="1", S="245", WAIT="1", WITHIN="3")
+check("WITHIN=3: goes on once within 3 C, not settled (%.0f s, %s)"
+      % (t, err), err is None and t < 12.
+      and p.heater_objs['extruder1'].temp >= 242.)
+err, t = waited(p, T="1", S="245", WAIT="1")
+check("... and the file's own M109 to the same temperature doesn't wait"
+      " again (%.0f s)" % (t,), err is None and t == 0.)
+err, t = waited(p, T="1", S="240", WAIT="1")
+check("... an M109 to another temperature waits as before (%.0f s)" % (t,),
+      err is None and t >= 20. and target(p, 'extruder1') == 240.)
+p, mod = printing(1)
+never_settles(p, 'extruder1')
+err, t = waited(p, T="1", S="245", WAIT="1")
+check("an M109 without a tool change before it waits as before (%.0f s)"
+      % (t,), t >= 20.)
+
+p, mod = printing(3)
+p.objects['toolhead'].e = 50.
+run(p, "KILN_TOOL_TEMP", T="3", S="165")            # M104 S165 T3
+p.objects['toolhead'].e = 47.                       # the change's retract
+run(p, "KILN_TOOL_TEMP", T="3", S="170", IDLE="1")  # _KILN_TOOL_CHANGE
+check("a lower M104 just before the change is the standby temperature:"
+      " T3's print temperature stays 245 (%g)" % mod.tool_temps[3],
+      mod.tool_temps[3] == 245. and target(p, 'extruder3') == 170.)
+p, mod = printing(3)
+run(p, "KILN_TOOL_TEMP", T="3", S="165")
+run(p, "KILN_TOOL_TEMP", T="3", S="0")              # no idle temperature
+check("... with no idle temperature too", mod.tool_temps[3] == 245.
+      and target(p, 'extruder3') == 0.)
+p, mod = printing(3)
+run(p, "KILN_TOOL_TEMP", T="3", S="235")            # the second layer's
+p.objects['toolhead'].e = 80.
+run(p, "KILN_TOOL_TEMP", T="3", S="170", IDLE="1")
+check("a lower M104 it printed with is its print temperature (235)",
+      mod.tool_temps[3] == 235.)
+p, mod = printing(3)
+run(p, "KILN_TOOL_TEMP", T="3", S="235")
+p.objects['toolhead'].e = 80.
+run(p, "KILN_TOOL_TEMP", T="3", S="165")
+run(p, "KILN_TOOL_TEMP", T="3", S="170", IDLE="1")
+check("235 printed with, then the standby 165: 235 is kept",
+      mod.tool_temps[3] == 235.)
+
+p, mod = printing(3)
+run(p, "KILN_TOOL_TEMP", T="3", S="245")            # M104 S245 T3, preheat
+p.objects['toolhead'].e = 9.                        # still printing
+p.reactor.pause(p.reactor.t + 20.)
+run(p, "KILN_TOOL_TEMP", T="3", S="170", IDLE="1")
+check("the preheat for its next turn, sent while T3 is in use: it stays"
+      " hot in its dock", target(p, 'extruder3') == 245.
+      and mod.idle_temps[3] == 170.)
+p.mount(1)
+p.mount(3)
+run(p, "KILN_TOOL_TEMP", T="3", S="170", IDLE="1")
+check("... once: the next change puts it at its idle temperature",
+      target(p, 'extruder3') == 170.)
+p, mod = printing(3)
+run(p, "KILN_TOOL_TEMP", T="3", S="245")
+p.reactor.pause(p.reactor.t + 300.)
+run(p, "KILN_TOOL_TEMP", T="3", S="170", IDLE="1")
+check("an M104 five minutes before the change is no preheat",
+      target(p, 'extruder3') == 170.)
 
 print("all passed" if not fails else "%d failed" % fails)
 sys.exit(1 if fails else 0)
