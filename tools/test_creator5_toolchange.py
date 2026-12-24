@@ -240,9 +240,16 @@ class RunoutHelper:
 
 class MotionSensor:
     resets = 0
+    detection_length = 50.
+    filament_runout_pos = 50.
+    pos = 0.
+
+    def _get_extruder_pos(self, eventtime=None):
+        return self.pos
 
     def _update_filament_runout_pos(self, eventtime=None):
         self.resets += 1
+        self.filament_runout_pos = self.pos + self.detection_length
 
     def __init__(self):
         self.runout_helper = RunoutHelper()
@@ -618,7 +625,7 @@ def pick(n, released=False):
 
 
 def drop(n):
-    return (["PHASE dropping", "SET_FILAMENT_SENSOR SENSOR=motion_t%d ENABLE=0"
+    return (["PHASE dropping", "NOTE SENSOR T%d" % n, "SET_FILAMENT_SENSOR SENSOR=motion_t%d ENABLE=0"
              % n] + front(n) + [inside(n)]
             + ["CHECK T%d %s" % (n, IN_DOCK)] + RELEASE
             + [out(n), "CHECK T%d docked" % n])
@@ -738,7 +745,7 @@ p.toolhead.pos[0] = 290.
 p.set_tool(3, False, True)
 run(p, "UNSELECT_TOOL")
 check("dry run: from X 290: X to approach_x first, then the lane",
-      mod.last_plan[3:5] == ["MOVE X=250.000 SPEED=100.0",
+      mod.last_plan[4:6] == ["MOVE X=250.000 SPEED=100.0",
                              "MOVE X=250.000 Y=%.3f SPEED=100.0"
                              % DOCK_Y[3]])
 check("dry run: from X 290 the return stops at approach_x 250 (%s)"
@@ -886,6 +893,7 @@ check("run: the moves are the plan's",
 check("run: the G-code lines are the plan's",
       p.gcode.ran == [s for s in mod.last_plan
                       if not s.startswith(("MOVE", "CHECK", "PHASE",
+                                           "NOTE SENSOR",
                                            "RESET SENSOR"))])
 helper = p.lookup_object('filament_motion_sensor motion_t1').runout_helper
 check("run: the picked-up tool's motion sensor starts fresh (filament"
@@ -1122,6 +1130,33 @@ try:
 except ConfigError as e:
     ok = "filament_motion_sensor motion_t3" in str(e)
 check("config error at connect: a motion sensor missing", ok)
+
+# A stopped spool is seen across visits shorter than detection_length
+def visits(used, turned=False):
+    """T1 prints `used` mm with its wheel still, T2 prints 300 mm, T1 is
+    back: how much its sensor still lets through"""
+    p, mod = make({'enable': True, 'dry_run': False})
+    p.set_tool(1, False, True)
+    s1 = p.lookup_object('filament_motion_sensor motion_t1')
+    s1.filament_runout_pos = s1.pos + 50.
+    s1.pos += used
+    docks = Docks(p, 1)
+    errs = [run(p, "SELECT_TOOL", T="2")]
+    s1.pos += 300.
+    if turned:
+        s1._update_filament_runout_pos()
+    errs.append(run(p, "SELECT_TOOL", T="1"))
+    return errs, s1.filament_runout_pos - s1.pos
+
+
+for used, turned, want in ((48., False, 5.), (30., False, 20.),
+                           (0., False, 50.), (-3., False, 50.),
+                           (70., False, 5.), (48., True, 50.)):
+    errs, left = visits(used, turned)
+    check("motion sensor: %.0f mm without a pulse, docked%s, back: %.0f mm"
+          " left (got %s, %s)" % (used, ", wheel turned" if turned else "",
+                                 want, left, errs),
+          errs == [None, None] and abs(left - want) < 1e-6)
 
 # The motion sensors follow the carriage
 p, mod = make(ON)
