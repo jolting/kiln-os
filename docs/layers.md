@@ -120,11 +120,10 @@ between printers is given, not coded:
 Not done yet, in the order a second printer with the capability would
 need them:
 
-- **The tool change macros** (`tool.multi` `kind = "docked_head"`): the
-  change itself is shared (`kiln_multihead_change`); the tool-change and
-  print-start macros in `klipper/creator5/print.cfg` (`_KILN_TOOL_CHANGE`,
-  the idle and pick-up steps of `PRINT_START`) and `TOOL_RECOVER` are not
-  yet. The purge spot and prime line are printer positions.
+- **`PRINT_START` with several heads**: the change is shared
+  (`kiln_multihead_change`, `klipper/common/kiln-multihead.cfg`); the idle and
+  pick-up steps of `PRINT_START` in `klipper/creator5/print.cfg` and
+  `TOOL_RECOVER` are not yet. The purge spot and prime line are printer positions.
 - **One spool per tool as filament lanes**: the Creator 5 lists no
   `filament.lanes` yet; its per-tool filament switches and motion sensors
   could publish lane data as the IFS does, so lane plugins and screens work

@@ -19,6 +19,8 @@ kiln-sim's emulated boards, never on an M1D.
 | [`kiln_multihead_align.py`](../../klipper/common/extras/kiln_multihead_align.py) | Measuring where each nozzle is: touch down, touch around a circle, fit it, check it, work out the offsets from T0, save them (`TOOL_ALIGN_*`) |
 | [`kiln_nozzle_floor.py`](../../klipper/common/extras/kiln_nozzle_floor.py) | Each head's X, Y, Z (`tool_offset_t<n>` in `[save_variables]`), the commands for them (`KILN_Z_OFFSET`, `KILN_XY_OFFSET`), and the floor: no move brings a nozzle below where it meets the bed |
 | [`kiln_multihead_offsets.py`](../../klipper/common/extras/kiln_multihead_offsets.py) | The section for that, for a printer whose Z homes with one of its heads. The Creator 5, with a probe pin, has its own (`creator5_nozzle_floor`) |
+| [`kiln_nozzle_switch.py`](../../klipper/common/extras/kiln_nozzle_switch.py) | Each nozzle's height from one switch they all press (`TOOL_ALIGN_HEIGHT`, `TOOL_ALIGN_SAVE AXES=Z`) |
+| [`kiln-multihead.cfg`](../../klipper/common/kiln-multihead.cfg) | What happens around a change in a print: temperatures, the way back, the print's modes and part fan; a change that fails, and `RESUME` |
 | [`kiln_dock_zone.py`](../../klipper/common/extras/kiln_dock_zone.py) | Keeps every other move out of the docks: a slicer's, a jog's, a macro's |
 | [`kiln_tools.py`](../../klipper/common/extras/kiln_tools.py) | Heating several hotends (`KILN_TOOL_TEMP`, idle temperatures, the limit on heating at once). It asks the change module which head is on |
 | [`test_kiln_multihead.py`](../../tools/test_kiln_multihead.py) | The shared code on a simulated U1-like machine, and on machines with one to four carriages |
@@ -139,24 +141,14 @@ it. It needs two things: `docks_at`, the way into a dock (`x+` on the Creator 5,
 
 The Creator 5's `[creator5_dock_zone]` is this with its own boxes.
 
-## When a change fails in a print
+## A change in a print
 
-`klipper/common/kiln-multihead.cfg` is the same for every printer: the print pauses instead of
-ending, and `RESUME` goes on with it. Its header says what a printer's `T<n>`, `RESUME`,
-`CANCEL_PRINT` and `PRINT_START` macros call, and the two macros the printer gives.
-
-1. The print's `T<n>` notes where it is, its temperatures, part fan and G-code modes, then runs
-   `SELECT_TOOL T=<n> RETURN=0 ON_FAIL=_KILN_CHANGE_FAILED`.
-2. When the change fails, nothing moves any more. The nozzles go off and the bed stays warm.
-3. Somebody puts right what is wrong. They may change heads by hand meanwhile: it doesn't touch what
-   was noted.
-4. `RESUME` runs `SELECT_TOOL ... RETRY=1`. The changer first asks the printer's `way_out()` to
-   bring the carriage out of a dock, going by the switches, and refuses when a head is neither in
-   its dock nor on a carriage. Then it does the change the print wanted, and the print goes on where
-   it was. If it fails again, the print stays paused.
-5. After a cancel the head stays where it is: it may be in a dock.
-
-With the motors off since (the idle timeout), the print can't go on, as after any pause.
+`klipper/common/kiln-multihead.cfg` is the same for every printer: `T<n>` is `_KILN_HEAD_CHANGE T=<n>`. It
+keeps the print's place, modes and part fan, lets the leaving head cool to its idle temperature, changes,
+and brings the new one to its own temperature. When a change fails the print pauses instead of ending,
+and `RESUME` goes on with it. The file's header lists the few macros the printer gives: where its new
+head heats without spoiling the print (the Creator 5: at its purge spot), and what must be right before
+it goes on.
 
 ## One head on one carriage
 
@@ -236,8 +228,7 @@ and give:
 
 ## Not shared yet
 
-- The tool change macros in `klipper/creator5/print.cfg` (`_KILN_TOOL_CHANGE`, preheating the next
-  head, the purge) and the print start's pick-up.
+- What is around the change in `PRINT_START` (idle temperatures, the first head's pick-up).
 - `TOOL_RECOVER` (a head left on after a restart), `TOOLS_PID_CALIBRATE` and `TOOL_DOCK_LOOK`: in
   the Creator 5's module.
 - The guided steps on the screen (`creator5_carriage.py`).

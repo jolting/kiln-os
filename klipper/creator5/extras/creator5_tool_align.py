@@ -144,9 +144,6 @@ from . import kiln_multihead_align
 from .kiln_multihead_align import (  # noqa: F401 (the tests use them)
     FitError, fit_circle, fit_circle_robust, offsets, rim_targets)
 
-# mm the floor touches of one TOOL_ALIGN_HEIGHT may differ by
-MAX_FLOOR_SPREAD = 0.04
-
 
 def _make_rise(config):
     # Imported here: only Kiln's level board firmware needs it
@@ -157,6 +154,7 @@ def _make_rise(config):
 class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
     NAME = "creator5_tool_align"
     HAS_PROBE = True
+    HEIGHTS = True
     STORE = "creator5_nozzle_floor"
     DEFAULTS = {'safe_z': 6., 'z_search': 9., 'wall_z': .6,
                 'search_radius': 9., 'rim_radius': 7.05}
@@ -177,7 +175,6 @@ class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
         self.height_correction = config.getfloat('height_correction', 0.,
                                                  minval=-.3, maxval=.3)
         self.plate_off = False
-        self.heights = {}
         self.endstop = None
         self.rise = None
         if self.enable:
@@ -187,7 +184,7 @@ class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
                 ppins = self.printer.lookup_object('pins')
                 self.endstop = ppins.setup_pin(
                     'endstop', config.get('pin', '^!levelboard:PD0'))
-        self.register_commands("TOOL_ALIGN_QUERY", "TOOL_ALIGN_HEIGHT")
+        self.register_commands("TOOL_ALIGN_QUERY")
 
     # What kiln_multihead_align asks of a printer
     def nominal(self, target):
@@ -315,25 +312,12 @@ class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
         gcmd.respond_info("Build plate check: the bowl is open (the pin met"
                           " nothing down to Z %.1f)" % (self.plate_check_z,))
 
-    help_TOOL_ALIGN_HEIGHT = ("Only the height of the nozzle on the carriage"
-                              " (TARGET=T0..T3): SAMPLES= touches of the"
-                              " bowl's floor, after TARGET=PROBE's"
-                              " measurement")
-
-    def cmd_TOOL_ALIGN_HEIGHT(self, gcmd):
-        """The nozzle's drop below the pin from floor touches alone: no
-        sideways push on the bowl, whose rim reads nozzles unevenly"""
-        name = "TOOL_ALIGN_HEIGHT"
-        target = gcmd.get('TARGET').upper()
-        samples = gcmd.get_int('SAMPLES', 3, minval=1, maxval=9)
-        if target not in self.targets or target == "PROBE":
-            raise gcmd.error("%s: TARGET is one of T0..T3" % (name,))
-        toolhead = self.printer.lookup_object('toolhead')
-        self._check(toolhead, target)
-        self.target = target
+    # The nozzle's drop below the pin from floor touches alone: no sideways
+    # push on the bowl, whose rim reads nozzles unevenly
+    def height_place(self, target):
         if "PROBE" not in self.centers:
-            raise gcmd.error("%s: TOOL_ALIGN_MEASURE TARGET=PROBE first"
-                             % (name,))
+            raise self.gcode.error("TOOL_ALIGN_HEIGHT: TOOL_ALIGN_MEASURE"
+                                   " TARGET=PROBE first")
         # Over the center: the pin's, as far over as the nominal centers are
         # apart (the same wherever the carriage homes), and the tool's own
         # place from an earlier bowl run
@@ -348,69 +332,13 @@ class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
                     and all(isinstance(v, (int, float)) and abs(v) < 1.
                             for v in rel[:2])):
                 cx, cy = cx + rel[0], cy + rel[1]
-        z_low = max(self.safe_z - self.z_search, self.bowl_min_z,
-                    self.nozzle_z_min)
-        if toolhead.get_position()[2] < self.safe_z:
-            self._move(toolhead, [None, None, self.safe_z], self.travel_speed)
-        self._move(toolhead, [cx, cy, None], self.travel_speed)
-        self._move(toolhead, [None, None, self.safe_z], self.travel_speed)
-        floor = self.printer.lookup_object('creator5_nozzle_floor')
-        found = []
-        with floor.bowl_zone(cx, cy, 2., self.bowl_min_z):
-            if self.rise is not None:
-                self.rise.start_session()
-            try:
-                for i in range(samples):
-                    z = self._touch(toolhead, [cx, cy, z_low],
-                                    "%s floor touch %d" % (target, i + 1))[2]
-                    found.append(z)
-                    self._move(toolhead, [None, None, z + self.retract],
-                               self.speed)
-            finally:
-                try:
-                    if not self.printer.is_shutdown():
-                        self._move(toolhead, [None, None, self.safe_z],
-                                   self.travel_speed)
-                finally:
-                    if self.rise is not None:
-                        self.rise.end_session()
-        spread = max(found) - min(found)
-        logging.info("creator5_tool_align: %s floor at %.3f, %.3f: %s", target,
-                     cx, cy, ", ".join("%.4f" % z for z in found))
-        if spread > MAX_FLOOR_SPREAD:
-            raise gcmd.error("%s %s: the touches differ by %.3f mm (at most"
-                             " %.2f): filament on the tip?"
-                             % (name, target, spread, MAX_FLOOR_SPREAD))
-        drop = (sorted(found)[len(found) // 2] - pz
-                + self.height_correction)
-        self.heights[target] = drop
-        gcmd.respond_info("%s: nozzle %.3f below the pin (%d touches within"
-                          " %.3f mm)" % (target, drop, samples, spread))
+        return cx, cy, pz
 
-    def _save_heights(self, gcmd):
-        """AXES=Z: the heights TOOL_ALIGN_HEIGHT found; X/Y stay"""
-        name = "TOOL_ALIGN_SAVE"
-        floor = self.printer.lookup_object('creator5_nozzle_floor', None)
-        if floor is None or not self.heights:
-            raise gcmd.error("%s AXES=Z: no height measured (TOOL_ALIGN_"
-                             "HEIGHT)" % (name,))
-        new = {int(t[1]): z for t, z in self.heights.items()}
-        for n, z in sorted(new.items()):
-            if not floor.drop_ok(z):
-                raise gcmd.error("%s: T%d height Z %.3f outside %.1f..%.1f mm,"
-                                 " nothing saved" % (name, n, z,
-                                                     floor.min_drop,
-                                                     floor.max_drop))
-        for n, z in sorted(new.items()):
-            floor.set_tool_offset(n, z=z, what=name)
-        gcmd.respond_info("%s: heights saved: %s" % (name, ", ".join(
-            "T%d %.3f" % v for v in sorted(new.items()))))
+    def height_from(self, target, z, zero):
+        return z - zero + self.height_correction
 
-    def cmd_TOOL_ALIGN_SAVE(self, gcmd):
-        if gcmd.get('AXES', 'XYZ').upper() == 'Z':
-            self._save_heights(gcmd)
-            return
-        kiln_multihead_align.MultiheadAlign.cmd_TOOL_ALIGN_SAVE(self, gcmd)
+    def height_words(self, target, height):
+        return "%s: nozzle %.3f below the pin" % (target, height)
 
     help_TOOL_ALIGN_QUERY = "Report the bowl's contact (open or closed)"
 
@@ -435,12 +363,10 @@ class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
     def clear(self):
         kiln_multihead_align.MultiheadAlign.clear(self)
         self.plate_off = False
-        self.heights = {}
 
     def get_status(self, eventtime):
         status = kiln_multihead_align.MultiheadAlign.get_status(
             self, eventtime)
-        status["heights"] = dict(self.heights)
         if self.rise is not None:
             status.update(self.rise.get_status())
         return status

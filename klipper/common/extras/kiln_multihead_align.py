@@ -17,6 +17,9 @@
 #   TOOL_ALIGN_MEASURE TARGET=T0..T<n>[|PROBE]   one center
 #   TOOL_ALIGN_RESULTS, TOOL_ALIGN_CLEAR
 #   TOOL_ALIGN_SAVE [AXES=XY]   as each head's offset (store())
+#   TOOL_ALIGN_HEIGHT TARGET=T0..T<n> [SAMPLES=3]   only a nozzle's height,
+#       from touches straight down (a printer that sets HEIGHTS);
+#       TOOL_ALIGN_SAVE AXES=Z saves them, X/Y stay
 #
 # Options here (a printer's module gives the defaults, DEFAULTS, and adds
 # its own):
@@ -49,6 +52,8 @@ import math
 
 LATER_REACH = 0.6   # mm past rim_radius a later pass's touch may go
 MIN_TRAVEL = 0.01   # mm a touch must travel before the contact closes
+# mm the touches of one TOOL_ALIGN_HEIGHT may differ by
+MAX_HEIGHT_SPREAD = 0.04
 PROBE = "PROBE"
 
 
@@ -151,6 +156,7 @@ class MultiheadAlign:
     HAS_PROBE = False       # a probe besides the nozzles is measured too
     STORE = "kiln_multihead_offsets"    # the section that keeps the offsets
     DEFAULTS = {}           # option: default, where this printer's differ
+    HEIGHTS = False         # TOOL_ALIGN_HEIGHT: see height_place()
     # Words in the messages
     FEATURE = "target"      # what is touched
     PROBE_NAME = "probe"
@@ -244,6 +250,30 @@ class MultiheadAlign:
         t0 = store.tool_offset(0)
         return t0[2] if t0 is not None else None
 
+    def height_place(self, target):
+        """(x, y) where the nozzle comes straight down for its height, and
+        the Z its height counts from; an error when that isn't known yet"""
+        raise NotImplementedError
+
+    def height_zone(self, cx, cy):
+        """As zone(), for the touches of a height"""
+        return self.zone(cx, cy, 2.)
+
+    def height_words(self, target, height):
+        """What TOOL_ALIGN_HEIGHT says of it"""
+        return "%s: nozzle height %.3f" % (target, height)
+
+    def go_over(self, toolhead, cx, cy):
+        """To safe_z over the feature: at the bed's height (at least safe_z),
+        then lower"""
+        if toolhead.get_position()[2] < self.safe_z:
+            self._move(toolhead, [None, None, self.safe_z], self.travel_speed)
+        self._move(toolhead, [cx, cy, None], self.travel_speed)
+        self._move(toolhead, [None, None, self.safe_z], self.travel_speed)
+
+    def go_away(self, toolhead):
+        """After a height's touches, at safe_z"""
+
     def after_words(self):
         """Lines TOOL_ALIGN_RESULTS ends with"""
         return []
@@ -269,12 +299,15 @@ class MultiheadAlign:
         self.centers = {}
         self.radii = {}
         self.last = {}
+        self.heights = {}       # target: TOOL_ALIGN_HEIGHT's
         self.setup(config)
         if self.enable:
             self.printer.register_event_handler('klippy:mcu_identify',
                                                 self._handle_mcu_identify)
         self.register_commands("TOOL_ALIGN_MEASURE", "TOOL_ALIGN_RESULTS",
                                "TOOL_ALIGN_SAVE", "TOOL_ALIGN_CLEAR")
+        if self.HEIGHTS:
+            self.register_commands("TOOL_ALIGN_HEIGHT")
 
     def register_commands(self, *names):
         """cmd_<name> and help_<name> as G-code commands"""
@@ -328,12 +361,7 @@ class MultiheadAlign:
         self._check(toolhead, target)
         self.target = target
         cx, cy = self.nominal(target)
-        # Travel at the bed's height (at least safe_z), then lower over the
-        # feature
-        if toolhead.get_position()[2] < self.safe_z:
-            self._move(toolhead, [None, None, self.safe_z], self.travel_speed)
-        self._move(toolhead, [cx, cy, None], self.travel_speed)
-        self._move(toolhead, [None, None, self.safe_z], self.travel_speed)
+        self.go_over(toolhead, cx, cy)
         with self.zone(cx, cy, self.search_radius + 1.):
             self.before_touches(gcmd, toolhead, target, cx, cy)
             self.start_session()
@@ -444,6 +472,77 @@ class MultiheadAlign:
                              % ", ".join(self.targets))
         self.measure(gcmd, target)
 
+    help_TOOL_ALIGN_HEIGHT = ("Only the height of the nozzle on the carriage"
+                              " (TARGET=T<n>), from touches straight down;"
+                              " TOOL_ALIGN_SAVE AXES=Z saves the heights")
+
+    def cmd_TOOL_ALIGN_HEIGHT(self, gcmd):
+        name = "TOOL_ALIGN_HEIGHT"
+        target = gcmd.get('TARGET').upper()
+        samples = gcmd.get_int('SAMPLES', 3, minval=1, maxval=9)
+        if target not in self.targets or target == PROBE:
+            raise gcmd.error("%s: TARGET is one of T0..T%d"
+                             % (name, self.TOOLS - 1))
+        toolhead = self.printer.lookup_object('toolhead')
+        self._check(toolhead, target)
+        self.target = target
+        cx, cy, zero = self.height_place(target)
+        z_low = self.lowest_z(target)
+        self.go_over(toolhead, cx, cy)
+        found = []
+        with self.height_zone(cx, cy):
+            self.start_session()
+            try:
+                for i in range(samples):
+                    z = self._touch(toolhead, [cx, cy, z_low],
+                                    "%s floor touch %d" % (target, i + 1))[2]
+                    found.append(z)
+                    self._move(toolhead, [None, None, z + self.retract],
+                               self.speed)
+            finally:
+                try:
+                    if not self.printer.is_shutdown():
+                        self._move(toolhead, [None, None, self.safe_z],
+                                   self.travel_speed)
+                        self.go_away(toolhead)
+                finally:
+                    self.end_session()
+        spread = max(found) - min(found)
+        logging.info("%s: %s floor at %.3f, %.3f: %s", self.NAME, target,
+                     cx, cy, ", ".join("%.4f" % z for z in found))
+        if spread > MAX_HEIGHT_SPREAD:
+            raise gcmd.error("%s %s: the touches differ by %.3f mm (at most"
+                             " %.2f): filament on the tip?"
+                             % (name, target, spread, MAX_HEIGHT_SPREAD))
+        height = self.height_from(target, sorted(found)[len(found) // 2],
+                                  zero)
+        self.heights[target] = height
+        gcmd.respond_info("%s (%d touches within %.3f mm)" % (
+            self.height_words(target, height), samples, spread))
+
+    def height_from(self, target, z, zero):
+        """Target's height from the Z it touched at"""
+        return z - zero
+
+    def _save_heights(self, gcmd):
+        """AXES=Z: the heights TOOL_ALIGN_HEIGHT found; X/Y stay"""
+        name = "TOOL_ALIGN_SAVE"
+        store = self.store()
+        if store is None or not self.heights:
+            raise gcmd.error("%s AXES=Z: no height measured (TOOL_ALIGN_"
+                             "HEIGHT)" % (name,))
+        new = {int(t[1:]): z for t, z in self.heights.items()}
+        for n, z in sorted(new.items()):
+            if not store.drop_ok(z):
+                raise gcmd.error("%s: T%d height Z %.3f outside %.1f..%.1f mm,"
+                                 " nothing saved" % (name, n, z,
+                                                     store.min_drop,
+                                                     store.max_drop))
+        for n, z in sorted(new.items()):
+            store.set_tool_offset(n, z=z, what=name)
+        gcmd.respond_info("%s: heights saved: %s" % (name, ", ".join(
+            "T%d %.3f" % v for v in sorted(new.items()))))
+
     def _save_xy(self, gcmd):
         """AXES=XY: each measured tool's X/Y from T0; the heights stay"""
         name = "TOOL_ALIGN_SAVE"
@@ -492,7 +591,11 @@ class MultiheadAlign:
 
     def cmd_TOOL_ALIGN_SAVE(self, gcmd):
         name = "TOOL_ALIGN_SAVE"
-        if gcmd.get('AXES', 'XYZ').upper() == 'XY':
+        axes = gcmd.get('AXES', 'XYZ').upper()
+        if self.HEIGHTS and axes == 'Z':
+            self._save_heights(gcmd)
+            return
+        if axes == 'XY':
             self._save_xy(gcmd)
             return
         off = offsets(self.centers)
@@ -551,6 +654,7 @@ class MultiheadAlign:
         self.centers = {}
         self.radii = {}
         self.last = {}
+        self.heights = {}
 
     def cmd_TOOL_ALIGN_CLEAR(self, gcmd):
         self.clear()
@@ -561,4 +665,5 @@ class MultiheadAlign:
         return {"enabled": self.enable,
                 "centers": {t: list(v) for t, v in self.centers.items()},
                 "offsets": {t: list(v) for t, v in off.items()},
-                "last": dict(self.last)}
+                "last": dict(self.last),
+                "heights": dict(self.heights)}

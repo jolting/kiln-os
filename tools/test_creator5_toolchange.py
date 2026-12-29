@@ -1268,9 +1268,13 @@ for f in ("creator5.cfg", "printer.cfg", "creator5-pro.cfg"):
 with open(os.path.join(ROOT, "klipper", "creator5", "print.cfg")) as fh:
     pcfg = configparser.RawConfigParser(strict=False)
     pcfg.read_string(fh.read())
-check("print.cfg: _KILN_TOOL_CHANGE changes with SELECT_TOOL T=<n>",
-      "SELECT_TOOL T={t}"
-      in pcfg['gcode_macro _KILN_TOOL_CHANGE'].get('gcode', ''))
+with open(os.path.join(ROOT, "klipper", "common", "kiln-multihead.cfg")) as f:
+    shared = f.read()
+change = shared[shared.index("[gcode_macro _KILN_HEAD_CHANGE]"):]
+check("_KILN_TOOL_CHANGE is the shared change, which uses SELECT_TOOL T=<n>",
+      pcfg['gcode_macro _KILN_TOOL_CHANGE'].get('gcode', '').strip()
+      == "_KILN_HEAD_CHANGE T={params.T}"
+      and "SELECT_TOOL T={t}" in change[:change.index("\n[", 1)])
 
 # --- TOOL_RECOVER ------------------------------------------------------
 import json  # noqa: E402

@@ -24,8 +24,8 @@ screen can ask for it. The *what* is the same for all: kiln-sim runs one set of 
 - **`camera`**: a camera behind the bed looks up at each nozzle's tip, the head moves until it is
   centered. Kiln has nothing for this yet. The programs that find the nozzle in Sovol's pictures
   aren't in its published source.
-- **`nozzle_switch`**: each nozzle presses one fixed switch, the difference to T0's is its height. Kiln
-  has nothing for this yet.
+- **`nozzle_switch`**: each nozzle presses one fixed switch, T0 first, the difference to T0's is its
+  height ([kiln_nozzle_switch](../../klipper/common/extras/kiln_nozzle_switch.py)).
 
 A small test print can check X/Y on any of them; the Creator 5 has one (`KILN_ALIGN_CYLINDERS`).
 
@@ -41,7 +41,7 @@ meets the bed. If that is wrong by 0.3 mm, the first layer is printed into the b
 | A move below the bed is refused, with every head | `nozzle-over-bed` | simulator | simulator |
 | A head whose height was never measured doesn't get near the bed | `unknown-height` | simulator | simulator |
 | Homing Z with another head on is refused, or still right | `home-with-a-head-on` | simulator | simulator |
-| The heights are measured right, the printer's own way | `nozzle-height` | simulator | **gap** |
+| The heights are measured right, the printer's own way | `nozzle-height` | simulator | simulator |
 | The bed mesh has the plate's shape | `mesh` | simulator | simulator |
 
 Open on the Creator 5: Z 0 is where the pin *triggers*, a little after it touches the bed, and nothing
@@ -56,6 +56,8 @@ The floor can only be as right as the heights: it doesn't notice a wrong one. So
 before the first print with a head:
 
 - [ ] Clean nozzles, the plate on, nothing on it.
+- [ ] With a switch or a bowl: every nozzle's tip wiped hot, T0's above all. A strand under T0 makes
+      every other head too low by as much.
 - [ ] Home, then the reference first: the head it belongs to (or T0) by the paper test. A wrong
       reference is wrong for every head.
 - [ ] Every head by the paper test, starting well above the bed, one after the other.
@@ -98,8 +100,8 @@ On the printer: heaters off, `dry_run: True` first, then each head at low speed,
 
 - Filament: loading, runout, a clog. On the Creator 5 `mcu/test/faults.mjs`; the M1D's feeder isn't set
   up on stock Klipper.
-- Which heads stay warm between their turns (`idle_heating`, `max_heating`), and a shared
-  `PRINT_START`: the M1D's config has neither.
+- A shared `PRINT_START`: the M1D's config has none, so nothing sets which heads stay warm between
+  their turns (the change itself knows it).
 - The M1D's chamber heater, whose board can be missing.
 
 *simulator* means kiln-sim, not a real printer. The shared code hasn't run on any real printer yet.

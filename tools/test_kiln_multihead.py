@@ -27,6 +27,8 @@ tc = importlib.import_module("extras.u1_toolchange")
 ta = importlib.import_module("extras.u1_tool_align")
 mo = importlib.import_module("extras.kiln_multihead_offsets")
 mc = importlib.import_module("extras.kiln_multihead_change")
+ns = importlib.import_module("extras.kiln_nozzle_switch")
+dz = importlib.import_module("extras.kiln_dock_zone")
 logging.disable(logging.CRITICAL)
 fails = 0
 DOCK_X = [35., 102.7, 170.2, 237.7]
@@ -87,7 +89,7 @@ class GCmd:
     def get_float(self, name, default=None, minval=None):
         return float(self.get(name, default))
 
-    def get_int(self, name, default=None):
+    def get_int(self, name, default=None, minval=None, maxval=None):
         return int(self.params.get(name, default))
 
     def respond_info(self, msg):
@@ -920,6 +922,106 @@ del p.objects['kiln_multihead_offsets']
 err = run(p, "SELECT_TOOL", T="1")
 check("no floor at all: no change (%s)" % (err,), err and "kiln_multihead"
       "_offsets" in err)
+
+# --- Heights with one switch every nozzle presses
+class Pressed:
+    """The switch: head n's nozzle presses it at Z 0.45 + low[n]"""
+    def __init__(self):
+        self.pressed = False
+
+    def add_stepper(self, s):
+        pass
+
+    def query_endstop(self, t):
+        return self.pressed
+
+
+def switched(low, saved=None, **options):
+    p = Printer()
+    p.vars.update(saved or {})
+    p.trail, p.touches = [], []
+    switch, noise = Pressed(), [0.]
+    p.setup_pin = lambda kind, pin: switch
+    p.objects.update(homing=p, pins=p)
+
+    def probing_move(endstop, to, speed, check_movement=True):
+        z = .45 + low[p.on] + noise[0]
+        if to[2] > z:
+            raise Err("No trigger on probe after full movement")
+        if guard.depth == 0:
+            raise Err("the guard is closed")
+        p.pos[:3] = [to[0] + .003, to[1] - .002, z]
+        p.touches.append(tuple(p.pos[:2]))
+        return list(p.pos[:3])
+
+    def manual_move(coord, speed):
+        for i, v in enumerate(coord):
+            if v is not None:
+                p.pos[i] = v
+        p.trail.append((tuple(p.pos[:3]), guard.depth))
+    p.probing_move, p.manual_move = probing_move, manual_move
+    p.objects['toolchanger'] = types.SimpleNamespace(
+        mounted=lambda: p.on, explain=lambda: "test")
+    n = len(low)
+    p.objects['kiln_multihead_offsets'] = store = mo.load_config(
+        Config(p, {'tools': n}))
+    store._handle_connect()
+    p.objects['kiln_dock_zone'] = guard = dz.load_config(Config(p, {
+        'docks_at': "y+", 'keep_out': "-50, 305, 450, 450"}))
+    mod = ns.load_config(Config(p, dict({
+        'enable': True, 'pin': "PE9", 'x': 295., 'y': 308.7, 'tools': n},
+        **options)))
+    return p, store, mod, noise
+
+
+LOW = [0., -.064, .12, -.2]
+p, store, mod, noise = switched(LOW, {'tool_offset_t1': [-.9, .2, 0.]})
+p.on, p.pos = 1, [100., 100., 2.]
+err = run(p, "TOOL_ALIGN_HEIGHT", TARGET="T1")
+check("a switch: T0 first (%s)" % (err,), err and "T0 first" in err
+      and not p.trail)
+for n in (0, 1, 2, 3):
+    p.on = n
+    err = run(p, "TOOL_ALIGN_HEIGHT", TARGET="T%d" % n)
+    check("T%d's height %s (%s)" % (n, mod.heights.get("T%d" % n), err),
+          err is None and abs(mod.heights["T%d" % n] - LOW[n]) < 1e-9)
+check("... T1 over it with its own X/Y offset",
+      any(abs(x - 294.1) < .01 and abs(y - 308.9) < .01
+          for x, y in p.touches))
+check("... behind the guard only from in front of it, at safe_z, and back",
+      all(b[2] >= 6. for (a, _d), (b, d) in zip(p.trail, p.trail[1:])
+          if d and math.hypot(a[0] - b[0], a[1] - b[1]) > .5)
+      and all(y <= 308.9 for (x, y, z), d in p.trail)
+      and p.pos[1] == 305. and p.pos[2] == 6.
+      and mod.printer.objects['kiln_dock_zone'].depth == 0)
+err = run(p, "TOOL_ALIGN_SAVE", AXES="Z")
+check("... saved, X and Y stay (%s): %s" % (err, p.vars), err is None
+      and abs(store.tool_offset(2)[2] - .12) < 1e-6
+      and store.tool_offset(1)[:2] == (-.9, .2))
+p.on = 1
+check("the head on is another: refused",
+      run(p, "TOOL_ALIGN_HEIGHT", TARGET="T2"))
+mod._homed(types.SimpleNamespace(get_axes=lambda: [0]))
+check("X homed again: T0's touch still counts", mod.t0_touch is not None)
+mod._homed(types.SimpleNamespace(get_axes=lambda: [2]))
+check("Z homed again: T0 first again",
+      "T0 first" in (run(p, "TOOL_ALIGN_HEIGHT", TARGET="T1") or ""))
+check("... and no heights to save",
+      run(p, "TOOL_ALIGN_SAVE", AXES="Z"))
+p, store, mod, noise = switched([0., 1.4])
+p.on, p.pos = 0, [100., 100., 20.]
+run(p, "TOOL_ALIGN_HEIGHT", TARGET="T0")
+p.on = 1
+err = run(p, "TOOL_ALIGN_HEIGHT", TARGET="T1")
+check("1.4 mm from T0: refused (%s)" % (err,), err and "clean" in err
+      and "T1" not in mod.heights)
+p, store, mod, noise = switched([-3.])
+p.on, p.pos = 0, [100., 100., 20.]
+err = run(p, "TOOL_ALIGN_HEIGHT", TARGET="T0")
+check("a nozzle that never presses it: an error, up and out again (%s)"
+      % (err,), err and p.pos[2] == 6. and p.pos[1] == 305.)
+check("X and Y: not with a switch", run(p, "TOOL_ALIGN_MEASURE",
+                                        TARGET="T0"))
 
 print("%d failed" % (fails,) if fails else "all passed")
 sys.exit(1 if fails else 0)

@@ -1278,7 +1278,7 @@ does nothing. With a hotend heated, as in a print:
    print temperature stays kept (`KILN_TOOL_TEMP`'s), so a later change back heats it again.
    The docked tools keep their targets (a preheat, the slicer's standby temperatures).
 3. `SELECT_TOOL T=<n>` (dropped, picked up, the new tool's G-code offset set), then
-   `KILN_REQUIRE_TOOL`. Steps 4-6 are `_KILN_TOOL_CHANGE_HEAT`, which reads the new tool's
+   `KILN_REQUIRE_TOOL`. Steps 4-6 are `_KILN_CHANGE_HEAT`, which reads the new tool's
    temperature after the pick-up: preheated in its dock (below) to within `hot_margin` (10 C)
    of its temperature, the rest is heated where it is and the head goes straight back (step
    7), without the purge spot or the retract.
