@@ -56,7 +56,7 @@ class World:
         self.on = mounted
         self.tc = Obj(mounted=lambda: w.on, explain=lambda: "T0 away",
                       base_docks=lambda: ([297.] * 4, [55.] * 4),
-                      trial_shift=None, dock_shift=lambda: shift or (0., 0.),
+                      pid_results={}, trial_shift=None, dock_shift=lambda: shift or (0., 0.),
                       tool_state=self.tool_state,
                       get_status=lambda e: {'enabled': True})
         self.stuck, self.hot = stuck, None
@@ -145,6 +145,8 @@ class World:
             self.tc.trial_shift = script
         if script == "TOOL_DOCK_SHIFT SAVE=1":
             self.tc.trial_shift = None
+        if script.startswith("TOOLS_PID_CALIBRATE") and not self.no_pid:
+            self.tc.pid_results = {"T" + script[-1]: {'pid_kp': 20.}}
         if self.fail and self.fail in script:
             raise CommandError("failed: " + script)
 
@@ -183,11 +185,24 @@ class World:
     def result(self, text):
         self.done = text
 
+    # the wizard's temperatures, and the restart that saves
+    pid_nozzle, pid_bed, no_pid = 220., 60., False
+
+    def home(self, z=False):
+        self.log.append("G28")
+
+    def save_and_restart(self, text):
+        self.log.append("SAVE")
+
     def step_done(self, text):
         self.log.append("done")
 
     def step_failed(self, text):
         raise CommandError(text)
+
+
+class NoPid(World):
+    no_pid = True
 
 
 class Config:
@@ -204,8 +219,9 @@ class Config:
     getfloat = getfloatlist = get
 
 
-def go(reference=(28.27, 213.9), step="carriage", params=None, **kw):
-    w = World(**kw)
+def go(reference=(28.27, 213.9), step="carriage", params=None, world=World,
+       **kw):
+    w = world(**kw)
     m = cc.load_config(Config(w, reference=reference))
     w.connect()
     err = None
@@ -542,6 +558,34 @@ check("the page goes on by itself once the old one is out", err is None)
 w, m, err = go(answers={"Wipe T0": "abort"}, **CLEAN)
 check("aborted with a hot nozzle: its heater is turned off",
       err and w.log[-1] == "KILN_TOOL_TEMP T=0 S=0")
+
+# --- Every heater, one after the other (KILN_TUNE_HEATERS) ----------------
+w, m, err = go(step="heaters")
+moves = [x for x in w.log if x[0] != "?"]
+check("heaters: one question, homed, T0 to T3 one at a time, the bed, off,"
+      " saved (%s)" % (moves,), err is None
+      and [x for x in w.log if x[0] == "?"] == ["? Tune the heaters"]
+      and moves == ["G28"] + [
+          "TOOLS_PID_CALIBRATE TARGET=220 TOOLS=%d" % n for n in range(4)] + [
+          "PID_CALIBRATE HEATER=heater_bed TARGET=60", "TURN_OFF_HEATERS",
+          "wait", "SAVE"])
+check("heaters: every tool shown as done", m.marks == ['done'] * 4)
+w, m, err = go(step="heaters", params={'RESUMED': '1'})
+check("heaters: after the restart it only says so", err is None
+      and w.log == ["done"] and w.done == "T0 to T3 and the bed tuned, saved")
+w, m, err = go(step="heaters", answers={"Tune": "skip"})
+check("heaters: skipped, nothing moved or heated", err is None
+      and w.log == ["? Tune the heaters", "done"])
+w, m, err = go(step="heaters", fail="TOOLS=2")
+check("heaters: T2 fails: stops there, nothing saved (%s)" % (err,),
+      "TOOLS=2" in err and "SAVE" not in w.log
+      and at(w, "TOOLS=3") == 10 ** 6 and m.marks[2:] == ['now', ''])
+w, m, err = go(step="heaters", world=NoPid)
+check("heaters: no result for T0: said, nothing saved (%s)" % (err,),
+      err == "T0's heater gave no result" and "SAVE" not in w.log)
+w, m, err = go(step="heaters", mounted=1)
+check("heaters: a tool on the carriage goes back first", err is None
+      and at(w, "TOOL_RECOVER") < at(w, "TOOLS_PID_CALIBRATE"))
 
 print("%d failed" % (fails,) if fails else "all passed")
 sys.exit(1 if fails else 0)

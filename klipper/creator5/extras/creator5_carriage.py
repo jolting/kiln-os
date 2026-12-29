@@ -164,6 +164,10 @@ class Creator5Carriage:
             setup.register_step(
                 "filament_change", "Change filament", self._change_step,
                 available=self._tool_changes, kiln=True, on_request=True)
+            # The wizard's own pid step, asked first and with each tool shown
+            setup.register_step(
+                "heaters", "Heaters", self._heaters_step,
+                available=self._tool_changes, kiln=True, on_request=True)
 
     def _enabled(self, name):
         obj = self.printer.lookup_object(name, None)
@@ -672,6 +676,53 @@ class Creator5Carriage:
         said = "T%d: %s loaded" % (n, kind or "new filament")
         s.result(said)
         s.step_done(said)
+
+    # Every heater's PID (KILN_TUNE_HEATERS), saved without another question:
+    # it runs on its own, and Klipper restarts at the end
+    def _heaters_step(self, params):
+        s = self.setup
+        if 'RESUMED' in params:
+            s.result("T0 to T3 and the bed tuned, saved")
+            s.step_done("Heaters: saved and in use")
+            return
+        self.plate_off = self.looking = False
+        self._mark(None, '')
+        if s.ask("Tune the heaters", [
+                "The printer picks up each toolhead in turn, heats it to %.0f C"
+                " and learns how its heater behaves, so that it holds its"
+                " temperature steadily. Then it does the same with the bed at"
+                " %.0f C. At the end it saves the values and restarts by"
+                " itself." % (s.pid_nozzle, s.pid_bed),
+                "Kiln ships values that work. The build plate stays on, with"
+                " nothing lying on it. A little filament may drip from the"
+                " nozzles. Keep your hands out."],
+                [("Start", "ok", "primary"),
+                 ("Skip: keep Kiln's", "skip")]) == "skip":
+            s.result("skipped, the values in use stay")
+            s.step_done("Heaters: skipped")
+            return
+        self._docked()
+        s.status("Homing", progress=.02, action="homing")
+        s.home()
+        tc = self.printer.lookup_object('creator5_toolchange')
+        for n in range(TOOLS):
+            self._mark(n, 'now')
+            s.status("T%d: tuning its heater at %.0f C" % (n, s.pid_nozzle),
+                     progress=.05 + .18 * n, action="pid_nozzle")
+            s.run_gcode("TOOLS_PID_CALIBRATE TARGET=%.0f TOOLS=%d"
+                        % (s.pid_nozzle, n))
+            if not tc.pid_results.get("T%d" % (n,)):
+                s.step_failed("T%d's heater gave no result" % (n,))
+            self._mark(n, 'done')
+        s.status("Tuning the bed at %.0f C" % (s.pid_bed,), progress=.77,
+                 action="pid_bed")
+        s.run_gcode("PID_CALIBRATE HEATER=heater_bed TARGET=%.0f"
+                    % (s.pid_bed,))
+        s.run_gcode("TURN_OFF_HEATERS")
+        # Long enough for the screen to see it: the restart is no fault then
+        s.status("Saving the heaters' values", progress=1.)
+        s.pause(2.5)
+        s.save_and_restart("Saving the heaters' values")
 
     def _which_tool(self, t):
         """The tool named (T=), else asked"""

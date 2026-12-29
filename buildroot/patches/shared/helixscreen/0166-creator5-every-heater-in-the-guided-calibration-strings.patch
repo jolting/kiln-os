@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hunter Laux <hunterlaux@gmail.com>
+Date: Tue, 29 Dec 2026 03:30:00 -0700
+Subject: [PATCH] guided calibration: every heater (strings)
+
+English and Russian for creator5's patch of this name. The Russian was drafted by
+machine; a Russian speaker hasn't read it yet.
+
+Upstream-Status: Inappropriate [Kiln-specific]
+---
+ translations/en.yml | 12 ++++++++++++
+ translations/ru.yml | 12 ++++++++++++
+ 2 files changed, 24 insertions(+)
+
+diff --git a/translations/en.yml b/translations/en.yml
+index 36984ac..07d2458 100644
+--- a/translations/en.yml
++++ b/translations/en.yml
+@@ -8267,3 +8267,15 @@ translations:
+   "Guided run": "Guided run"
+   "now": "now"
+   "skipped": "skipped"
++  # Kiln OS: every heater tuned in one run (patch 0166)
++  "Tune the heaters": "Tune the heaters"
++  "The printer picks up each toolhead in turn, heats it to {} and learns how its heater behaves, so that it holds its temperature steadily. Then it does the same with the bed at {}. At the end it saves the values and restarts by itself.": "The printer picks up each toolhead in turn, heats it to {} and learns how its heater behaves, so that it holds its temperature steadily. Then it does the same with the bed at {}. At the end it saves the values and restarts by itself."
++  "Kiln ships values that work. The build plate stays on, with nothing lying on it. A little filament may drip from the nozzles. Keep your hands out.": "Kiln ships values that work. The build plate stays on, with nothing lying on it. A little filament may drip from the nozzles. Keep your hands out."
++  "skipped, the values in use stay": "skipped, the values in use stay"
++  "T{}: tuning its heater at {}": "T{}: tuning its heater at {}"
++  "T{}'s heater gave no result": "T{}'s heater gave no result"
++  "Tuning the bed at {}": "Tuning the bed at {}"
++  "Saving the heaters' values": "Saving the heaters' values"
++  "T0 to T3 and the bed tuned, saved": "T0 to T3 and the bed tuned, saved"
++  "All heaters": "All heaters"
++  "T0 to T3 and the bed, one by one": "T0 to T3 and the bed, one by one"
+diff --git a/translations/ru.yml b/translations/ru.yml
+index 5f0e94a..7f60464 100644
+--- a/translations/ru.yml
++++ b/translations/ru.yml
+@@ -8315,3 +8315,15 @@ translations:
+   "Guided run": "Пошаговая калибровка"
+   "now": "сейчас"
+   "skipped": "пропущено"
++  # Kiln OS: every heater tuned in one run (patch 0166)
++  "Tune the heaters": "Настройка нагревателей"
++  "The printer picks up each toolhead in turn, heats it to {} and learns how its heater behaves, so that it holds its temperature steadily. Then it does the same with the bed at {}. At the end it saves the values and restarts by itself.": "Принтер по очереди берёт каждую головку, нагревает её до {} и изучает работу нагревателя, чтобы ровно держать температуру. Затем так же настраивает стол при {}. В конце он сам сохранит значения и перезапустится."
++  "Kiln ships values that work. The build plate stays on, with nothing lying on it. A little filament may drip from the nozzles. Keep your hands out.": "В Kiln уже есть рабочие значения. Печатная пластина остаётся на месте, на ней ничего не должно лежать. Из сопел может вытечь немного филамента. Держите руки вне принтера."
++  "skipped, the values in use stay": "пропущено, остаются текущие значения"
++  "T{}: tuning its heater at {}": "T{}: настройка нагревателя при {}"
++  "T{}'s heater gave no result": "Нагреватель T{} не дал результата"
++  "Tuning the bed at {}": "Настройка нагревателя стола при {}"
++  "Saving the heaters' values": "Сохранение значений нагревателей"
++  "T0 to T3 and the bed tuned, saved": "T0–T3 и стол настроены, сохранено"
++  "All heaters": "Все нагреватели"
++  "T0 to T3 and the bed, one by one": "T0–T3 и стол, по очереди"

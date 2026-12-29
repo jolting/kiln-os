@@ -11,6 +11,8 @@ the issue: it is closed by hand after the release.
 
 ## Unreleased
 
+- Creator 5 (experimental): **All heaters: every hotend and the bed tuned in one run.** The guided calibration tuned only the toolhead in use. `KILN_TUNE_HEATERS` (Calibration, All heaters) does T0 to T3 and the bed one after the other and saves by itself; it is part of the first setup and can be skipped there. Not run on a printer yet.
+
 - **A print start that refuses says why on the screen.** The pop-up said "The PRINT_START macro stopped with this message" without the message.
 
 - Creator 5 (experimental): **the guided runs speak the screen's language.** Their questions, buttons and results were in English on a Russian screen, with only the page around them translated. The Creator 5's other pages that had no Russian yet (bed height, Z offset, purge location, changing filament) have it too. The Russian texts are a draft: corrections are welcome.

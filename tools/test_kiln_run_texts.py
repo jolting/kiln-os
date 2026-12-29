@@ -3,8 +3,8 @@
 
 The Klipper side writes its questions in English (creator5_carriage.py,
 creator5_ripple_calibrate.py, kiln_tool_offsets.py, print.cfg, setup.cfg); the
-screen looks each one up in a table (kiln_run_text.cpp, HelixScreen patch
-creator5/0164) with "{}" for its values. A question changed here and not there
+screen looks each one up in a table (kiln_run_text.cpp, HelixScreen patches
+creator5/0164 and later) with "{}" for its values. A question changed here and not there
 would show in English on a Russian screen. Checks also that every sentence of
 the table has a Russian text with as many values.
 
@@ -35,7 +35,8 @@ NOT_SHOWN = re.compile(
 CONSOLE = {
     "Nozzle heights (bowl)", "Nozzle X/Y", "Change filament", "Tool offsets", "Tool docks: {}",
     "Nozzle heights: {}", "Nozzle X/Y: {}", "Carriage: {}",
-    "Tool offsets: {}", "Motor ripple: saved and in use",
+    "Tool offsets: {}", "Heaters: saved and in use", "Heaters: skipped",
+    "Motor ripple: saved and in use",
     "Motor ripple: skipped",
     "Motor ripple: not kept, the old corrections are back after a restart",
 }
@@ -80,15 +81,22 @@ def template(text):
     return UNIT.sub("{}", VALUE.sub("{}", text).replace("%%", "%"))
 
 
-def patch(folder):
-    found = sorted((PATCHES / folder / "helixscreen").glob("0164-*.patch"))
-    return found[0].read_text()
+def patches(folder):
+    """The patches with the guided runs' sentences, in order"""
+    return "\n".join(
+        path.read_text() for path in sorted(
+            (PATCHES / folder / "helixscreen").glob("*.patch"))
+        if "kiln_run_text" in path.read_text()
+        or "guided" in path.name)
 
 
 def table():
-    code = "\n".join(line[1:] for line in patch("creator5").splitlines()
-                     if line.startswith("+"))
-    code = code[code.index("kTexts[]"):code.index("// clang-format on")]
+    """The added sentences of kiln_run_text.cpp in every patch"""
+    code = ""
+    for part in re.split(r"^diff --git ", patches("creator5"), flags=re.M):
+        if part.startswith("a/src/ui/calibration/kiln_run_text.cpp"):
+            code += "\n".join(line[1:] for line in part.splitlines()
+                              if line.startswith("+") and line[1:2] != "+")
     return ["".join(json.loads('"%s"' % part) for part in
                     re.findall(r'"((?:[^"\\]|\\.)*)"', entry))
             for entry in re.findall(
@@ -156,9 +164,9 @@ check("print.cfg: every prompt is in the screen's table%s" % (
     "".join("\n     " + m for m in missing),), not missing)
 
 russian = {}
-for line in patch("shared").split("translations/ru.yml")[-1].splitlines():
+for line in patches("shared").splitlines():
     m = re.match(r'^\+  ("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*")$', line)
-    if m:
+    if m and re.search("[\u0400-\u04ff]", m[2]):
         russian[json.loads(m[1])] = json.loads(m[2])
 check("the Russian texts are there (%d)" % (len(russian),),
       len(russian) > 200)
@@ -168,13 +176,15 @@ check("as many values in the Russian as in the English%s" % (
 # These were in the screen's catalog before
 ELSEWHERE = {"Homing", "No", "Skip", "Save", "Repeat", "Not now",
              "Measure again", "Load T{}", "Start"}
-wrong = [k for k in known if k not in russian and k not in ELSEWHERE]
+wrong = [k for k in known if k not in russian and k not in ELSEWHERE
+         and re.search("[a-z]{2}", k)]     # "T0 {}, T1 {}" needs none
 check("every sentence of the table has a Russian text%s" % (
     "".join("\n     " + w for w in wrong),), not wrong)
 
 # A question has up to three texts; Cyrillic takes two bytes a letter. Cut short,
 # a page can lose the warning at its end
-room = int(re.search(r"^\+.*kLongLen = (\d+);", patch("creator5"), re.M)[1])
+room = int(re.findall(r"^\+.*kLongLen = (\d+);", patches("creator5"),
+                      re.M)[-1])
 longest = sorted((len(russian[k].encode()) + 2 for k in known
                   if k in russian), reverse=True)[:3]
 check("the three longest Russian texts fit on a page (%d of %d bytes)"

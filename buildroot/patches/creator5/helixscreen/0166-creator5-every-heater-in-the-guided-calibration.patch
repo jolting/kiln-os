@@ -1,0 +1,297 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hunter Laux <hunterlaux@gmail.com>
+Date: Tue, 29 Dec 2026 03:30:00 -0700
+Subject: [PATCH] guided calibration: every heater, one after the other
+
+The guided calibration's Heaters step tunes the toolhead in use and the bed: on
+the Creator 5 three hotends were left out. Kiln's KILN_TUNE_HEATERS does T0 to T3
+and the bed; it has a tile, All heaters, and runs in the first setup and in
+Guided calibration after the motors' ripple. It saves by restarting Klipper
+without another question, so the page expects the restart. HelixScreen's own
+Heaters step stays on its page, for one heater.
+
+Upstream-Status: Inappropriate [Kiln-specific]
+---
+ include/ui_calibration_hub_overlay.h              | 10 +++---
+ include/ui_kiln_run_overlay.h                     |  5 ++-
+ src/printer/calibration_catalog.cpp               |  3 ++
+ src/ui/calibration/kiln_run_text.cpp              | 12 +++++++
+ src/ui/calibration/ui_calibration_hub_overlay.cpp |  9 +++--
+ src/ui/calibration/ui_kiln_run_overlay.cpp        | 40 ++++++++++++++++++++---
+ src/ui/wizard/ui_wizard_calibration.cpp           |  4 +--
+ tests/unit/test_calibration_catalog.cpp           |  3 +-
+ ui_xml/calibration_hub_overlay.xml                |  3 ++
+ 9 files changed, 73 insertions(+), 16 deletions(-)
+
+diff --git a/include/ui_calibration_hub_overlay.h b/include/ui_calibration_hub_overlay.h
+index 3e3b438..83b81fb 100644
+--- a/include/ui_calibration_hub_overlay.h
++++ b/include/ui_calibration_hub_overlay.h
+@@ -79,11 +79,11 @@ class CalibrationHubOverlay : public OverlayBase {
+     ObserverGuard history_obs_;
+ #if defined(HELIX_KILN_CREATOR5)
+     /// Kiln's own guided runs, which no calibration step stands for: nozzle_xy and
+-    /// motor_ripple, shown where the printer's config has their macro.
+-    std::array<helix::Subject, 2> kiln_shown_{};
+-    std::array<helix::Subject, 2> kiln_tone_{};
+-    std::array<helix::Subject, 2> kiln_status_{};
+-    char kiln_status_bufs_[2][kStatusLen]{};
++    /// motor_ripple and all_heaters, shown where the printer's config has their macro.
++    std::array<helix::Subject, 3> kiln_shown_{};
++    std::array<helix::Subject, 3> kiln_tone_{};
++    std::array<helix::Subject, 3> kiln_status_{};
++    char kiln_status_bufs_[3][kStatusLen]{};
+ #endif
+     helix::Subject banner_shown_{};
+     helix::Subject banner_text_{};
+diff --git a/include/ui_kiln_run_overlay.h b/include/ui_kiln_run_overlay.h
+index ebf3307..915211c 100644
+--- a/include/ui_kiln_run_overlay.h
++++ b/include/ui_kiln_run_overlay.h
+@@ -137,10 +137,13 @@ KilnRunOverlay& get_kiln_run_overlay();
+ [[nodiscard]] bool kiln_run_measures(const std::string& macro);
+ 
+ /// Setting up a Creator 5: the nozzle heights on the bowl, the motors' ripple,
+-/// then @p rest (the bed mesh and the input shaper, which wants smooth motors).
++/// every heater's PID, then @p rest (the bed mesh and the input shaper, which
++/// wants smooth motors).
+ void start_kiln_first_calibration(std::function<void()> rest);
+ /// About how long its own part takes: heights and X/Y on the bowl, the motors
+ inline constexpr int kKilnFirstMinutes = 25;
++/// That and the heaters, whose time is estimated from how fast they heat.
++[[nodiscard]] int kiln_first_minutes();
+ 
+ /// Registers the screen's callbacks. Startup, before XML.
+ void init_kiln_run_handlers();
+diff --git a/src/printer/calibration_catalog.cpp b/src/printer/calibration_catalog.cpp
+index b09d769..abf44ec 100644
+--- a/src/printer/calibration_catalog.cpp
++++ b/src/printer/calibration_catalog.cpp
+@@ -249,6 +249,9 @@ std::vector<StepInfo> applicable_steps(const CatalogInputs& in) {
+             if (heaters_all_tuned(in)) {
+                 s.tier = Tier::Optional;
+             }
++            // Four toolheads have a run of their own for this (KILN_TUNE_HEATERS);
++            // the guided run's tunes the active one alone
++            s.own_page = s.own_page || in.z_offset_per_tool;
+             s.bed = heaters_bed_tuning(in);
+             s.tunes_bed = s.bed == BedTuning::Required;
+         }
+diff --git a/src/ui/calibration/kiln_run_text.cpp b/src/ui/calibration/kiln_run_text.cpp
+index 90ed39e..8bb09f5 100644
+--- a/src/ui/calibration/kiln_run_text.cpp
++++ b/src/ui/calibration/kiln_run_text.cpp
+@@ -337,6 +337,18 @@ constexpr const char* kTexts[] = {
+             "anything else on the bed), then start again"),
+     TR_NOOP("TOOL_ALIGN_HEIGHT T{}: the touches differ by {} mm (at most {}): filament on "
+             "the tip?"),
++    TR_NOOP("Tune the heaters"),
++    TR_NOOP("The printer picks up each toolhead in turn, heats it to {} and learns how its "
++            "heater behaves, so that it holds its temperature steadily. Then it does the "
++            "same with the bed at {}. At the end it saves the values and restarts by itself."),
++    TR_NOOP("Kiln ships values that work. The build plate stays on, with nothing lying on "
++            "it. A little filament may drip from the nozzles. Keep your hands out."),
++    TR_NOOP("skipped, the values in use stay"),
++    TR_NOOP("T{}: tuning its heater at {}"),
++    TR_NOOP("T{}'s heater gave no result"),
++    TR_NOOP("Tuning the bed at {}"),
++    TR_NOOP("Saving the heaters' values"),
++    TR_NOOP("T0 to T3 and the bed tuned, saved"),
+ };
+ // clang-format on
+ 
+diff --git a/src/ui/calibration/ui_calibration_hub_overlay.cpp b/src/ui/calibration/ui_calibration_hub_overlay.cpp
+index 4ff9a18..33951a8 100644
+--- a/src/ui/calibration/ui_calibration_hub_overlay.cpp
++++ b/src/ui/calibration/ui_calibration_hub_overlay.cpp
+@@ -48,13 +48,16 @@ struct KilnRunTile {
+     const char* title;
+     const char* detail;
+ };
+-constexpr std::array<KilnRunTile, 2> kKilnRuns{{
++constexpr std::array<KilnRunTile, 3> kKilnRuns{{
+     {"cal_shown_nozzle_xy", "cal_tone_nozzle_xy", "cal_status_nozzle_xy",
+      "gcode_macro kiln_nozzle_xy", "KILN_NOZZLE_XY", TR_NOOP("Nozzle X/Y"),
+      TR_NOOP("On the bowl or with a small print")},
+     {"cal_shown_motor_ripple", "cal_tone_motor_ripple", "cal_status_motor_ripple",
+      "gcode_macro kiln_motor_ripple", "KILN_MOTOR_RIPPLE", TR_NOOP("Motor ripple"),
+      TR_NOOP("For fine, even lines on walls")},
++    {"cal_shown_all_heaters", "cal_tone_all_heaters", "cal_status_all_heaters",
++     "gcode_macro kiln_tune_heaters", "KILN_TUNE_HEATERS", TR_NOOP("All heaters"),
++     TR_NOOP("T0 to T3 and the bed, one by one")},
+ }};
+ 
+ bool same_object(const std::string& name, const char* lower) {
+@@ -153,7 +156,7 @@ int calibration_steps_due([[maybe_unused]] bool optional) {
+     if (get_printer_state().get_discovery().kiln_bowl_ready()) {
+         due += history.entry("z_offset") ? 0 : 1;
+         if (optional) {
+-            for (const char* step : {"nozzle_xy", "motor_ripple"}) {
++            for (const char* step : {"nozzle_xy", "motor_ripple", "all_heaters"}) {
+                 due += history.entry(step) ? 0 : 1;
+             }
+         }
+@@ -276,7 +279,7 @@ void CalibrationHubOverlay::refresh() {
+     int minutes = calibration::total_minutes(picked);
+ #if defined(HELIX_KILN_CREATOR5)
+     if (get_printer_state().get_discovery().kiln_bowl_ready()) {
+-        minutes += kKilnFirstMinutes;
++        minutes += kiln_first_minutes();
+     }
+ #endif
+     lv_subject_set_int(&banner_shown_, picked.empty() ? 0 : 1);
+diff --git a/src/ui/calibration/ui_kiln_run_overlay.cpp b/src/ui/calibration/ui_kiln_run_overlay.cpp
+index 3dd0351..3daf7ec 100644
+--- a/src/ui/calibration/ui_kiln_run_overlay.cpp
++++ b/src/ui/calibration/ui_kiln_run_overlay.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include "action_prompt_manager.h"
+ #include "app_globals.h"
++#include "calibration_catalog.h"
++#include "calibration_catalog_inputs.h"
+ #include "calibration_history_store.h"
+ #include "core/static_panel_registry.h"
+ #include "core/temperature_units.h"
+@@ -15,6 +17,7 @@
+ #include "i_moonraker_client.h"
+ #include "kiln_run_text.h"
+ #include "moonraker_error.h"
++#include "printer_state.h"
+ #include "translation_loader.h"
+ 
+ #include <spdlog/spdlog.h>
+@@ -44,6 +47,12 @@ constexpr int kRestartPolls = 60;
+ constexpr int kUnaskedPolls = 3;
+ constexpr const char* kAcceptGcode = "SETUP_WIZARD_STEP ACTION=accept";
+ constexpr const char* kRippleMacro = "KILN_MOTOR_RIPPLE";
++constexpr const char* kHeatersMacro = "KILN_TUNE_HEATERS";
++
++/// These save by restarting Klipper, and ask to go on when it is back.
++bool saves_by_restart(const std::string& macro) {
++    return macro == kRippleMacro || macro == kHeatersMacro;
++}
+ 
+ std::string string_at(const nlohmann::json& object, const char* key) {
+     const auto it = object.find(key);
+@@ -246,7 +255,7 @@ void KilnRunOverlay::apply(const KilnRunStatus& status, bool sent_after_close) {
+     // Saved what it measured and restarted Klipper: it asks to go on in a moment
+     const bool restarting =
+         status.state == "idle" ||
+-        (macro_ == kRippleMacro && status.state == "done" && status.result.empty());
++        (saves_by_restart(macro_) && status.state == "done" && status.result.empty());
+     if (restarting && seen_running_ && ++stale_polls_ < kRestartPolls) {
+         saved_ = true;
+         set_text(heading_, lv_tr("Saved. The printer restarts, one moment"));
+@@ -255,6 +264,10 @@ void KilnRunOverlay::apply(const KilnRunStatus& status, bool sent_after_close) {
+     if (live) {
+         stale_polls_ = 0;
+     }
++    if (live && macro_ == kHeatersMacro && status.message.rfind("Saving", 0) == 0) {
++        // It restarts Klipper without another question: no alarm about it
++        EmergencyStopOverlay::instance().suppress_recovery_dialog(recovery_suppression::LONG);
++    }
+     seen_running_ = seen_running_ || live;
+     // The motors have nothing to do with the tools
+     const size_t count = macro_ == kRippleMacro ? 0 : std::min(status.tools.size(), kMaxTools);
+@@ -281,7 +294,7 @@ void KilnRunOverlay::apply(const KilnRunStatus& status, bool sent_after_close) {
+         if (++unasked_polls_ >= kUnaskedPolls) {
+             unasked_polls_ = 0;
+             // The ripple run's only question without choices: back from its restart
+-            send(macro_ == kRippleMacro && saved_ ? kAcceptGcode : kShowGcode);
++            send(saves_by_restart(macro_) && saved_ ? kAcceptGcode : kShowGcode);
+         }
+         return;
+     }
+@@ -349,7 +362,7 @@ bool KilnRunOverlay::take_prompt(const PromptData& prompt) {
+         lv_subject_set_int(&button_shown_[i], answers[i]->color == "primary" ? 1 : 2);
+     }
+     lv_subject_set_int(&working_, 0);
+-    if (macro_ == kRippleMacro && answers.size() == 1 &&
++    if (saves_by_restart(macro_) && answers.size() == 1 &&
+         answers[0]->gcode == kAcceptGcode) {
+         press(0); // back from the restart: nothing is left to do but say so
+         return true;
+@@ -428,6 +441,10 @@ void KilnRunOverlay::record(const std::string& result) {
+     if (has("X/Y saved") || has("on the bowl, saved") || has("with a print, saved")) {
+         saved.push_back("nozzle_xy");
+     }
++    if (macro_ == kHeatersMacro && has("tuned, saved")) {
++        saved.push_back("heaters"); // the page for one heater
++        saved.push_back("all_heaters");
++    }
+     if (macro_ == kRippleMacro && has("calibrated, saved")) {
+         saved.push_back("motor_ripple");
+     }
+@@ -464,11 +481,26 @@ void after_closing(std::function<void()> what) {
+ }
+ } // namespace
+ 
++int kiln_first_minutes() {
++    using namespace helix::calibration;
++    auto& state = get_printer_state();
++    std::vector<HeaterPricing> heaters;
++    for (const char* name : {"extruder", "extruder1", "extruder2", "extruder3"}) {
++        heaters.push_back(price_heater(state, name, kRunNozzleTempC));
++    }
++    heaters.push_back(price_heater(state, "heater_bed", kRunBedTempC));
++    return kKilnFirstMinutes + heaters_step_minutes(heaters);
++}
++
+ void start_kiln_first_calibration(std::function<void()> rest) {
+     auto& run = get_kiln_run_overlay();
+     run.then([rest = std::move(rest)]() {
+         auto& ripple = get_kiln_run_overlay();
+-        ripple.then([rest]() { after_closing(rest); });
++        ripple.then([rest]() {
++            auto& heaters = get_kiln_run_overlay();
++            heaters.then([rest]() { after_closing(rest); });
++            heaters.start(kHeatersMacro, lv_tr("All heaters"));
++        });
+         ripple.start(kRippleMacro, lv_tr("Motor ripple"));
+     });
+     run.start("KILN_NOZZLE_BOWL", lv_tr("Nozzle heights"));
+diff --git a/src/ui/wizard/ui_wizard_calibration.cpp b/src/ui/wizard/ui_wizard_calibration.cpp
+index 0729b21..a88a100 100644
+--- a/src/ui/wizard/ui_wizard_calibration.cpp
++++ b/src/ui/wizard/ui_wizard_calibration.cpp
+@@ -67,9 +67,9 @@ void WizardCalibrationStep::init_subjects() {
+     }
+     if (nozzle_bowl()) {
+         // Before the others: the docks and the bowl, then the motors' ripple
+-        minutes += helix::ui::kKilnFirstMinutes;
++        minutes += helix::ui::kiln_first_minutes();
+         names = std::string(lv_tr("Nozzle heights and X/Y")) + ", " + lv_tr("Motor ripple") +
+-                (names.empty() ? "" : ", ") + names;
++                ", " + lv_tr("All heaters") + (names.empty() ? "" : ", ") + names;
+         time = fmt::format(
+             fmt::runtime(lv_tr("Check that all four toolheads are installed and on their docks. "
+                                "About {} min. You help at the start: the screen shows every step.")),
+diff --git a/tests/unit/test_calibration_catalog.cpp b/tests/unit/test_calibration_catalog.cpp
+index 87e8665..9457754 100644
+--- a/tests/unit/test_calibration_catalog.cpp
++++ b/tests/unit/test_calibration_catalog.cpp
+@@ -491,7 +491,8 @@ TEST_CASE("the Calibration screen lists its tiles in the catalog's run order",
+     // Kiln's own runs have a tile and no catalog step.
+     tiles.erase(std::remove_if(tiles.begin(), tiles.end(),
+                                [](const std::string& id) {
+-                                   return id == "nozzle_xy" || id == "motor_ripple";
++                                   return id == "nozzle_xy" || id == "motor_ripple" ||
++                                          id == "all_heaters";
+                                }),
+                 tiles.end());
+ #endif
+diff --git a/ui_xml/calibration_hub_overlay.xml b/ui_xml/calibration_hub_overlay.xml
+index 56db4b2..d682839 100644
+--- a/ui_xml/calibration_hub_overlay.xml
++++ b/ui_xml/calibration_hub_overlay.xml
+@@ -107,6 +107,9 @@
+         <calibration_hub_tile name="cal_tile_motor_ripple"
+                               step="motor_ripple" icon="engine" icon_hidden="false" label="Motor ripple"
+                               callback="on_kiln_run_tile_clicked"/>
++        <calibration_hub_tile name="cal_tile_all_heaters"
++                              step="all_heaters" icon="heater" icon_hidden="false" label="All heaters"
++                              callback="on_kiln_run_tile_clicked"/>
+         <calibration_hub_tile name="cal_tile_vertical_artifact"
+                               step="vertical_artifact" glyph="M" label="Vertical artifact compensation"
+                               callback="on_stepper_resonance_cal_clicked"/>
