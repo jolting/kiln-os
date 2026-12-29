@@ -12,16 +12,17 @@ Heaters step stays on its page, for one heater.
 
 Upstream-Status: Inappropriate [Kiln-specific]
 ---
- include/ui_calibration_hub_overlay.h              | 10 +++---
- include/ui_kiln_run_overlay.h                     |  5 ++-
- src/printer/calibration_catalog.cpp               |  3 ++
- src/ui/calibration/kiln_run_text.cpp              | 13 ++++++++
- src/ui/calibration/ui_calibration_hub_overlay.cpp |  9 +++--
- src/ui/calibration/ui_kiln_run_overlay.cpp        | 40 ++++++++++++++++++++---
- src/ui/wizard/ui_wizard_calibration.cpp           |  4 +--
+ include/ui_calibration_hub_overlay.h              | 10 ++--
+ include/ui_kiln_run_overlay.h                     | 10 +++-
+ src/printer/calibration_catalog.cpp               |  3 +
+ src/ui/calibration/kiln_run_text.cpp              | 13 +++++
+ src/ui/calibration/ui_calibration_hub_overlay.cpp |  9 ++-
+ src/ui/calibration/ui_kiln_run_overlay.cpp        | 67 ++++++++++++++++++-----
+ src/ui/wizard/ui_wizard_calibration.cpp           |  4 +-
  tests/unit/test_calibration_catalog.cpp           |  3 +-
- ui_xml/calibration_hub_overlay.xml                |  3 ++
- 9 files changed, 74 insertions(+), 16 deletions(-)
+ tests/unit/test_kiln_run_temperatures.cpp         | 19 +++++++
+ ui_xml/calibration_hub_overlay.xml                |  3 +
+ 10 files changed, 116 insertions(+), 25 deletions(-)
 
 diff --git a/include/ui_calibration_hub_overlay.h b/include/ui_calibration_hub_overlay.h
 index 3e3b438..83b81fb 100644
@@ -45,12 +46,18 @@ index 3e3b438..83b81fb 100644
      helix::Subject banner_shown_{};
      helix::Subject banner_text_{};
 diff --git a/include/ui_kiln_run_overlay.h b/include/ui_kiln_run_overlay.h
-index ebf3307..915211c 100644
+index ebf3307..a71e08b 100644
 --- a/include/ui_kiln_run_overlay.h
 +++ b/include/ui_kiln_run_overlay.h
-@@ -137,10 +137,13 @@ KilnRunOverlay& get_kiln_run_overlay();
+@@ -136,11 +136,19 @@ KilnRunOverlay& get_kiln_run_overlay();
+ /// cleaning a nozzle or changing a filament.
  [[nodiscard]] bool kiln_run_measures(const std::string& macro);
  
++/// The Calibration page's steps a finished run did: what its @p result says was
++/// saved, not what the tools' names in it look like.
++[[nodiscard]] std::vector<std::string> kiln_run_saved(const std::string& macro,
++                                                      const std::string& result);
++
  /// Setting up a Creator 5: the nozzle heights on the bowl, the motors' ripple,
 -/// then @p rest (the bed mesh and the input shaper, which wants smooth motors).
 +/// every heater's PID, then @p rest (the bed mesh and the input shaper, which
@@ -142,7 +149,7 @@ index 4ff9a18..33951a8 100644
  #endif
      lv_subject_set_int(&banner_shown_, picked.empty() ? 0 : 1);
 diff --git a/src/ui/calibration/ui_kiln_run_overlay.cpp b/src/ui/calibration/ui_kiln_run_overlay.cpp
-index 3dd0351..3daf7ec 100644
+index 3dd0351..f35b2d0 100644
 --- a/src/ui/calibration/ui_kiln_run_overlay.cpp
 +++ b/src/ui/calibration/ui_kiln_run_overlay.cpp
 @@ -7,6 +7,8 @@
@@ -213,18 +220,57 @@ index 3dd0351..3daf7ec 100644
          answers[0]->gcode == kAcceptGcode) {
          press(0); // back from the restart: nothing is left to do but say so
          return true;
-@@ -428,6 +441,10 @@ void KilnRunOverlay::record(const std::string& result) {
+@@ -408,16 +421,24 @@ void KilnRunOverlay::end(const std::string& title, const std::string& text) {
+     lv_subject_set_int(&ended_, 1);
+ }
+ 
+-void KilnRunOverlay::record(const std::string& result) {
+-    auto* api = get_moonraker_api();
+-    if (!api || !kiln_run_measures(macro_)) {
+-        return;
+-    }
++std::vector<std::string> kiln_run_saved(const std::string& macro, const std::string& result) {
+     const auto has = [&result](const char* text) {
+         return result.find(text) != std::string::npos;
+     };
+     // The words of creator5_carriage.py's and creator5_ripple_calibrate.py's results
+-    std::vector<const char*> saved;
++    if (macro == kHeatersMacro) {
++        // "heaters" is the page for one heater
++        return has("tuned, saved") ? std::vector<std::string>{"heaters", "all_heaters"}
++                                   : std::vector<std::string>{};
++    }
++    if (macro == kRippleMacro) {
++        return has("calibrated, saved") ? std::vector<std::string>{"motor_ripple"}
++                                        : std::vector<std::string>{};
++    }
++    std::vector<std::string> saved;
++    if (!kiln_run_measures(macro)) {
++        return saved;
++    }
+     // Measured on the bowl, the docks are right, or were put right on the way
+     if (has("docks corrected") || has("T0 ")) {
+         saved.push_back("tool_offsets");
+@@ -428,10 +449,15 @@ void KilnRunOverlay::record(const std::string& result) {
      if (has("X/Y saved") || has("on the bowl, saved") || has("with a print, saved")) {
          saved.push_back("nozzle_xy");
      }
-+    if (macro_ == kHeatersMacro && has("tuned, saved")) {
-+        saved.push_back("heaters"); // the page for one heater
-+        saved.push_back("all_heaters");
-+    }
-     if (macro_ == kRippleMacro && has("calibrated, saved")) {
-         saved.push_back("motor_ripple");
+-    if (macro_ == kRippleMacro && has("calibrated, saved")) {
+-        saved.push_back("motor_ripple");
++    return saved;
++}
++
++void KilnRunOverlay::record(const std::string& result) {
++    auto* api = get_moonraker_api();
++    if (!api) {
++        return;
      }
-@@ -464,11 +481,26 @@ void after_closing(std::function<void()> what) {
+-    for (const char* step : saved) {
++    for (const auto& step : kiln_run_saved(macro_, result)) {
+         calibration::CalibrationHistory::instance().record(*api, step, "",
+                                                            nlohmann::json::object());
+     }
+@@ -464,11 +490,26 @@ void after_closing(std::function<void()> what) {
  }
  } // namespace
  
@@ -282,6 +328,33 @@ index 87e8665..9457754 100644
                                 }),
                  tiles.end());
  #endif
+diff --git a/tests/unit/test_kiln_run_temperatures.cpp b/tests/unit/test_kiln_run_temperatures.cpp
+index e5ec75e..77fb8bb 100644
+--- a/tests/unit/test_kiln_run_temperatures.cpp
++++ b/tests/unit/test_kiln_run_temperatures.cpp
+@@ -30,3 +30,22 @@ TEST_CASE("only a run that measures dates the Calibration page", "[kiln_run]") {
+     CHECK_FALSE(kiln_run_measures("KILN_NOZZLE_CLEAN"));
+     CHECK_FALSE(kiln_run_measures("KILN_CHANGE_FILAMENT T=2"));
+ }
++
++TEST_CASE("a finished run dates only what it measured", "[kiln_run]") {
++    using helix::ui::kiln_run_saved;
++    using Steps = std::vector<std::string>;
++    CHECK(kiln_run_saved("KILN_TUNE_HEATERS", "T0 to T3 and the bed tuned, saved") ==
++          Steps{"heaters", "all_heaters"});
++    CHECK(kiln_run_saved("KILN_TUNE_HEATERS", "skipped, the values in use stay").empty());
++    CHECK(kiln_run_saved("KILN_MOTOR_RIPPLE", "X and Y calibrated, saved") ==
++          Steps{"motor_ripple"});
++    CHECK(kiln_run_saved("KILN_MOTOR_RIPPLE", "not kept").empty());
++    CHECK(kiln_run_saved("KILN_NOZZLE_BOWL", "T0 2.978, T1 3.123, T2 3.156, T3 3.004") ==
++          Steps{"tool_offsets", "z_offset"});
++    CHECK(kiln_run_saved("CALIBRATE_TOOLS",
++                         "docks corrected by X +0.19 Y +0.05 mm; nozzle heights T0 2.978, T1 "
++                         "3.123, T2 3.156, T3 3.004, X/Y saved") ==
++          Steps{"tool_offsets", "z_offset", "nozzle_xy"});
++    CHECK(kiln_run_saved("KILN_NOZZLE_CLEAN", "T0, T1 cleaned").empty());
++    CHECK(kiln_run_saved("KILN_CHANGE_FILAMENT T=0", "T0: PLA loaded").empty());
++}
 diff --git a/ui_xml/calibration_hub_overlay.xml b/ui_xml/calibration_hub_overlay.xml
 index 56db4b2..d682839 100644
 --- a/ui_xml/calibration_hub_overlay.xml
