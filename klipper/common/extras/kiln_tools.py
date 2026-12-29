@@ -146,7 +146,8 @@ class KilnTools:
         self.pa = self._per_tool(config, 'pressure_advance', 0., 1.)
         self.pa_smooth = self._per_tool(
             config, 'pressure_advance_smooth_time', 0., .2)
-        self.motor = None
+        # The motor of each tool's extruder
+        self.motors = list(self.hotends)
         self.orig_pa = None
         self.printer.register_event_handler("klippy:connect",
                                             self._handle_connect)
@@ -183,22 +184,33 @@ class KilnTools:
             if self.printer.lookup_object(name, None) is None:
                 raise self.printer.config_error(
                     "kiln_tools: no [%s]" % (name,))
-        # One extruder motor for the tools: pressure advance follows the
+        # Tools that share an extruder motor: pressure advance follows the
         # tool (SET_PRESSURE_ADVANCE and ACTIVATE_EXTRUDER wrapped). A
-        # motor per hotend: Klipper's own, per extruder
-        motors = [n for n in self.hotends if getattr(
-            self.printer.lookup_object(n), 'extruder_stepper', None)
-            is not None]
-        if len(motors) == 1:
-            self.motor = motors[0]
-            st = self.printer.lookup_object(self.motor).extruder_stepper
-            # The motor's configured values (its own connect handler may
-            # not have applied them yet)
-            base_pa = getattr(st, 'config_pa',
-                              getattr(st, 'pressure_advance', 0.))
-            base_st = getattr(st, 'config_smooth_time', getattr(
-                st, 'pressure_advance_smooth_time', .04))
+        # motor per hotend: Klipper's own, per extruder. The tool changer
+        # says which motor is whose (extruder_motor()); without one that
+        # does, a single motor among the hotends is everybody's
+        self.changer = self.printer.lookup_object(self.changer_name, None)
+        if hasattr(self.changer, 'extruder_motor'):
+            self.motors = [self.changer.extruder_motor(n) or name
+                           for n, name in enumerate(self.hotends)]
+        else:
+            motors = [n for n in self.hotends if getattr(
+                self.printer.lookup_object(n), 'extruder_stepper', None)
+                is not None]
+            if len(motors) == 1:
+                self.motors = motors * self.count
+        if any(self._shared(n) for n in range(self.count)):
             for k in range(self.count):
+                st = getattr(self.printer.lookup_object(
+                    self.motors[k], self.printer.lookup_object(
+                        'extruder_stepper ' + self.motors[k], None)),
+                    'extruder_stepper', None)
+                # The motor's configured values (its own connect handler
+                # may not have applied them yet)
+                base_pa = getattr(st, 'config_pa',
+                                  getattr(st, 'pressure_advance', 0.))
+                base_st = getattr(st, 'config_smooth_time', getattr(
+                    st, 'pressure_advance_smooth_time', .04))
                 if self.pa[k] is None:
                     self.pa[k] = float(base_pa)
                 if self.pa_smooth[k] is None:
@@ -219,7 +231,6 @@ class KilnTools:
                     "ACTIVATE_EXTRUDER", activate,
                     desc="Change the active extruder (and the shared"
                          " motor's pressure advance to its tool's)")
-        self.changer = self.printer.lookup_object(self.changer_name, None)
         self.print_start = self.printer.lookup_object('kiln_print_start',
                                                       None)
         # TURN_OFF_HEATERS empties the queue first, so nothing queued heats
@@ -237,14 +248,18 @@ class KilnTools:
                                                       self.reactor.NEVER)
 
     def _handle_ready(self):
-        if self.motor is not None and self.mounted() >= 0:
-            self._apply_pa(self.mounted())
+        for n in range(self.count):
+            if n == self.mounted() or not self._shared(n):
+                self._apply_pa(n)
 
     # Pressure advance per tool on a shared motor
+    def _shared(self, n):
+        return self.motors.count(self.motors[n]) > 1
+
     def _apply_pa(self, n):
-        if self.motor is None or self.orig_pa is None:
+        if self.orig_pa is None:
             return
-        params = {'EXTRUDER': self.motor, 'ADVANCE': "%.6f" % self.pa[n],
+        params = {'EXTRUDER': self.motors[n], 'ADVANCE': "%.6f" % self.pa[n],
                   'SMOOTH_TIME': "%.6f" % self.pa_smooth[n]}
         line = "SET_PRESSURE_ADVANCE " + " ".join(
             "%s=%s" % kv for kv in params.items())
@@ -263,7 +278,7 @@ class KilnTools:
             n = gcmd.get_int('T', minval=0, maxval=self.count - 1)
         elif name is not None and name in self.hotends:
             n = self.hotends.index(name)
-        elif name is not None and name != self.motor:
+        elif name is not None and name not in self.motors:
             raise gcmd.error("SET_PRESSURE_ADVANCE: no extruder '%s'"
                              % (name,))
         else:
@@ -281,11 +296,12 @@ class KilnTools:
         changed = 'ADVANCE' in gcmd.get_command_parameters() or \
             'SMOOTH_TIME' in gcmd.get_command_parameters()
         self.pa[n], self.pa_smooth[n] = pa, st
-        if n == self.mounted():
+        now = n == self.mounted() or not self._shared(n)
+        if now:
             self._apply_pa(n)
-        if not changed or n != self.mounted():
+        if not changed or not now:
             gcmd.respond_info("T%d: pressure_advance %.6f smooth_time %.6f%s"
-                              % (n, pa, st, "" if n == self.mounted()
+                              % (n, pa, st, "" if now
                                  else " (kept for its pick-up)"))
 
     # Which tool is in use

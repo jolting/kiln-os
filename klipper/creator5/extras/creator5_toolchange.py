@@ -147,6 +147,7 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
     """The Creator 5's docks and grip motor; the change itself is
     kiln_multihead_change's (docs/multihead.md)"""
     NAME = "creator5_toolchange"
+    EXTRUDER_MOTOR = "extruder"     # one motor for all four tools
     MOTION_SENSORS = "motion_t0, motion_t1, motion_t2, motion_t3"
 
     def __init__(self, config):
@@ -160,7 +161,6 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
         self.unit_macro = config.get('unit_macro', '_KILN_UNIT')
         self.approach_x = config.getfloat('approach_x', 250., minval=0.,
                                           maxval=300.)
-        self.extruder_motor = config.get('extruder_motor', 'extruder')
         self.grip_stepper = config.get('grip_stepper', 'gear_stepper')
         self.grip_vref_pin = config.get('grip_vref_pin', 'grip_motor_vref')
         # Grip motor, stock's printer.motor.cfg values (header)
@@ -318,13 +318,6 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
         if state == CARRIAGE:
             return [out, ('check', n, CARRIAGE)]
         return self._release_steps() + [out, ('check', n, DOCKED)]
-
-    def activate_steps(self, n):
-        # One motor for all four tools
-        shared = kiln_multihead_change.MultiheadChange
-        return shared.activate_steps(self, n) + [
-            ('gcode', "SYNC_EXTRUDER_MOTION EXTRUDER=%s MOTION_QUEUE=%s"
-             % (self.extruder_motor, self.extruders[n]))]
 
     def get_status(self, eventtime):
         status = kiln_multihead_change.MultiheadChange.get_status(

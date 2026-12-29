@@ -42,7 +42,16 @@
 #   #check_timeout: 1     # s they may take after that
 #   #dock_buttons: dock_t0, ...   # [gcode_button]s: head n in its dock
 #   #grip_buttons: grip_t0, ...   # head n held by the carriage
+#   #lock_buttons: -, lock        # per carriage, instead of a grip switch
+#                         # per head: closed while its lock is. The head it
+#                         # holds is the one whose dock is empty. "-": that
+#                         # carriage's heads have grip switches
 #   #extruders: extruder, extruder1, ...
+#   #extruder_motor: -, changer   # per carriage (one name: for all): the
+#                         # one motor its heads share, an [extruder...] or
+#                         # an [extruder_stepper]; it follows the head in
+#                         # use. "-", the default: each head's extruder has
+#                         # its own
 #   #fans: fan, fan, ...
 #   #motion_sensors: ...  # [filament_motion_sensor]s, one per head
 #   #sensor_delay: 3      # s after the start before they follow the carriage
@@ -99,6 +108,9 @@ class ToolchangerView:
     def explain(self):
         return self.owner.explain()
 
+    def extruder_motor(self, n):
+        return self.owner.extruder_motor(n)
+
     def get_status(self, eventtime):
         o = self.owner
         status = {'status': o.status, 'tool_number': o.tool_number(),
@@ -139,6 +151,7 @@ class MultiheadChange:
     # Heads without a dock, each alone on its carriage. The only head of a
     # printer is always one
     FIXED = ()
+    EXTRUDER_MOTOR = "-"    # the default of extruder_motor
     RETRIES = False     # the module has retry_steps (option change_retries)
     MOTION_SENSORS = None   # the default of motion_sensors; None: optional
 
@@ -180,10 +193,15 @@ class MultiheadChange:
         raise NotImplementedError
 
     def activate_steps(self, n):
-        """After head n is held: its extruder. Printers whose heads share
-        one motor add theirs"""
-        return [('gcode', "ACTIVATE_EXTRUDER EXTRUDER=%s"
-                 % (self.extruders[n],))]
+        """After head n is held: its extruder, and its carriage's one motor
+        (extruder_motor) turning for it"""
+        steps = [('gcode', "ACTIVATE_EXTRUDER EXTRUDER=%s"
+                  % (self.extruders[n],))]
+        motor = self.extruder_motor(n)
+        if motor is not None:
+            steps.append(('gcode', "SYNC_EXTRUDER_MOTION EXTRUDER=%s"
+                          " MOTION_QUEUE=%s" % (motor, self.extruders[n])))
+        return steps
 
     def check_setup(self):
         """None, or why no change can run (a missing section)"""
@@ -276,6 +294,9 @@ class MultiheadChange:
         self.grip_buttons = self._names(
             config, 'grip_buttons', ", ".join(
                 "-" if n in self.fixed else "grip_t%d" % n for n in each))
+        self.lock_buttons = self._per_carriage(config, 'lock_buttons', "-")
+        self.extruder_motors = self._per_carriage(config, 'extruder_motor',
+                                                  self.EXTRUDER_MOTOR)
         self.extruders = self._names(
             config, 'extruders', ", ".join("extruder%s" % (n or '')
                                            for n in each))
@@ -292,6 +313,7 @@ class MultiheadChange:
         # None until connected: no switch is known. Without docks nothing
         # has to be
         self.buttons = None
+        self.locks = [None] * len(self.carriages)
         if len(self.fixed) == self.tools:
             self.buttons = [None] * (2 * self.tools)
         self.status = 'ready'
@@ -340,6 +362,17 @@ class MultiheadChange:
                                % (self.NAME, option, self.tools))
         return names
 
+    def _per_carriage(self, config, option, default):
+        """One name per carriage, or one for all; None where it is -"""
+        names = [n.strip() for n in config.get(option, default).split(',')]
+        count = len(self.carriages)
+        if len(names) == 1:
+            names = names * count
+        if len(names) != count or not all(names):
+            raise config.error("%s: %s needs one name, or one per carriage"
+                               " (%d)" % (self.NAME, option, count))
+        return [None if n == '-' else n for n in names]
+
     def _floats(self, config, option, count):
         text = config.get(option, None)
         if text is None:
@@ -355,16 +388,28 @@ class MultiheadChange:
         return values
 
     def _handle_connect(self):
-        self.buttons = []
-        for i, name in enumerate(self.dock_buttons + self.grip_buttons):
-            if i % self.tools in self.fixed:
-                self.buttons.append(None)
-                continue
+        def button(name):
             obj = self.printer.lookup_object('gcode_button ' + name, None)
             if obj is None:
                 raise self.printer.config_error(
                     "%s: no [gcode_button %s]" % (self.NAME, name))
-            self.buttons.append(obj)
+            return obj
+        self.locks = [None if name is None or set(c) & set(self.fixed)
+                      else button(name)
+                      for name, c in zip(self.lock_buttons, self.carriages)]
+        self.buttons = [
+            None if n in self.fixed or (kind and self._lock(n) is not None)
+            else button(name)
+            for kind, names in enumerate((self.dock_buttons,
+                                          self.grip_buttons))
+            for n, name in enumerate(names)]
+        for name in self.extruder_motors:
+            if name is not None and self.printer.lookup_object(
+                    name, self.printer.lookup_object(
+                        'extruder_stepper ' + name, None)) is None:
+                raise self.printer.config_error(
+                    "%s: extruder_motor: no [%s] or [extruder_stepper %s]"
+                    % (self.NAME, name, name))
         for name in self.extruders:
             if self.printer.lookup_object(name, None) is None:
                 raise self.printer.config_error(
@@ -405,10 +450,23 @@ class MultiheadChange:
                 sensor.runout_helper.sensor_enabled = (n == tool)
         return self.reactor.NEVER
 
+    def extruder_motor(self, n):
+        """The motor head n shares with its carriage's others, None: its
+        extruder has its own (kiln_tools asks: pressure advance)"""
+        return self.extruder_motors[self.carriage_of(n)]
+
     # What the switches say
-    def _pressed(self, index):
-        st = self.buttons[index].get_status(self.reactor.monotonic())
+    def _closed(self, button):
+        st = button.get_status(self.reactor.monotonic())
         return st.get('state') == 'PRESSED'
+
+    def _pressed(self, index):
+        return self._closed(self.buttons[index])
+
+    def _lock(self, number):
+        """The lock switch of head `number`'s carriage, None: it has grip
+        switches"""
+        return self.locks[self.carriage_of(number)]
 
     def tool_state(self, number):
         if self.buttons is None:
@@ -416,6 +474,17 @@ class MultiheadChange:
         if number in self.fixed:
             return CARRIAGE
         dock = self._pressed(number)
+        lock = self._lock(number)
+        if lock is not None:
+            # The lock says that it holds a head, not which: the one whose
+            # dock is empty, if there is only one. Closed at a dock is
+            # nothing wrong (_check looks for it there)
+            if dock:
+                return DOCKED
+            empty = [n for n in self.carriages[self.carriage_of(number)]
+                     if not self._pressed(n)]
+            return CARRIAGE if len(empty) == 1 and self._closed(lock) \
+                else AWAY
         grip = self._pressed(self.tools + number)
         if dock and grip:
             return CONFLICT
@@ -435,9 +504,14 @@ class MultiheadChange:
         return self.carriage_of(number) == self.active()
 
     def held(self, carriage):
-        """The head on that carriage, -1 none, -2 more than one"""
+        """The head on that carriage, -1 none, -2 more than one, or its lock
+        holds one and more than one dock is empty"""
         on = [n for n in self.carriages[carriage]
               if self.tool_state(n) == CARRIAGE]
+        lock = self.locks[carriage]
+        if not on and lock is not None and self._closed(lock) and any(
+                self.tool_state(n) == AWAY for n in self.carriages[carriage]):
+            return -2
         return -2 if len(on) > 1 else on[0] if on else -1
 
     def carriage_status(self):
@@ -481,6 +555,10 @@ class MultiheadChange:
                          for n in range(self.tools))
         if len(self.carriages) > 1:
             text += "; carriage %d active" % (self.active(),)
+        if any(self.locks):
+            text += "; lock " + ", ".join(
+                "closed" if self._closed(b) else "open"
+                for b in self.locks if b is not None)
         return text
 
     def get_status(self, eventtime):
@@ -520,9 +598,10 @@ class MultiheadChange:
             return "home the printer first (%s not homed)" % (
                 "".join(missing),)
         if self.tool_number() == -2:
-            return ("the dock and grip switches disagree (%s)"
-                    % (", ".join("T%d %s" % (n, s) for n, s in enumerate(
-                        [self.tool_state(n) for n in range(self.tools)])),))
+            return ("the dock and %s switches disagree (%s)"
+                    % ("lock" if any(self.locks) else "grip",
+                       ", ".join("T%d %s" % (n, s) for n, s in enumerate(
+                           [self.tool_state(n) for n in range(self.tools)]))))
         return self.check_docks()
 
     def _travel(self):
@@ -718,7 +797,9 @@ class MultiheadChange:
         end = now + self.check_delay + self.check_timeout
         while True:
             got = self.tool_state(number)
-            if got == CONFLICT:
+            lock = self._lock(number)
+            if got == CONFLICT or (got == DOCKED and lock is not None
+                                   and self._closed(lock)):
                 got = IN_DOCK
             if got == want:
                 return

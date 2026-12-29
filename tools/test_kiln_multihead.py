@@ -417,8 +417,9 @@ class Carriages(Printer):
                 .sensor_enabled = words['ENABLE'] == '1'
 
 
-def machine(layout, fixed=(), **options):
-    p = Carriages(layout, fixed)
+def machine(layout, fixed=(), kind=Carriages, **options):
+    p = kind(layout, fixed)
+    p.objects['extruder_stepper changer'] = p
 
     class Change(mc.MultiheadChange):
         NAME = "test_change"
@@ -470,7 +471,40 @@ def machine(layout, fixed=(), **options):
     return p, mod
 
 
+class Locked(Carriages):
+    """As the M1D: no switch says which head a carriage holds, only that its
+    lock is closed. The dock's switch stays closed until the carriage leaves
+    with the head"""
+    def __init__(self, layout, fixed=()):
+        Carriages.__init__(self, layout, fixed)
+        self.closed = [False] * len(layout)
+        self.jam = None         # 'open' or 'closed': the lock stays so
+        for c in range(len(layout)):
+            self.objects['gcode_button lock%d' % c] = types.SimpleNamespace(
+                get_status=lambda t, c=c: {
+                    'state': 'PRESSED' if self.closed[c] else 'RELEASED'})
+        for n in range(len(self.docked)):
+            self.objects.pop('gcode_button grip_t%d' % n)
+            self.objects['gcode_button dock_t%d' % n] = types.SimpleNamespace(
+                get_status=lambda t, n=n: {'state': 'PRESSED' if (
+                    self.docked[n] or self.at(n)) else 'RELEASED'})
+
+    def at(self, n):
+        return (self.pos[1] >= 300. and n in self.layout[self.working]
+                and round((self.pos[0] - 40.) / 30.) == n
+                and self.hold[self.working] == n)
+
+    def run_script_from_command(self, script):
+        if script.startswith("LOCK") and self.jam is not None:
+            self.ran.append(script)
+            return
+        Carriages.run_script_from_command(self, script)
+        if script.startswith("LOCK"):
+            self.closed[self.working] = script.endswith("1")
+
+
 M1D = ((0,), (1, 2, 3, 4, 5, 6))
+LOCKS = {'lock_buttons': "-, lock1", 'extruder_motor': "-, changer"}
 rng = random.Random(7)
 for name, layout, fixed in (
         ("a fixed head and a changer (as the Sovol M1D)", M1D, (0,)),
@@ -555,6 +589,73 @@ p.moves = []
 err = run(p, "SELECT_TOOL", T="2")
 check("a head that is nowhere: refused, nothing moves (%s)" % (err,),
       err and not p.moves and mod.mounted() == -2)
+
+# The lock's switch instead of one per head, and one motor for the changer
+p, mod = machine(M1D, (0,), kind=Locked, **LOCKS)
+check("lock: open, all docked: the changer empty, T0 in use",
+      mod.mounted() == 0 and mod.held(1) == -1)
+rng = random.Random(3)
+now, bad = -1, []
+for i in range(300):
+    n = rng.randrange(7)
+    p.ran = []
+    err = run(p, "SELECT_TOOL", T=str(n))
+    now = n or now
+    want = ["ACTIVATE_EXTRUDER EXTRUDER=extruder%s" % (n or ''),
+            "SYNC_EXTRUDER_MOTION EXTRUDER=changer"
+            " MOTION_QUEUE=extruder%d" % n][:2 if n else 1]
+    active = [r for r in p.ran if 'EXTRUDER=' in r]
+    if err or p.hit or p.hold != [0, now] or mod.mounted() != n or (
+            active not in ([], want)):
+        bad.append((i, n, err, list(p.hit), p.hold, active))
+        break
+check("lock: 300 changes, the right head known every time, the changer's"
+      " motor turning for it and never for T0 %s" % (bad,), not bad)
+run(p, "SELECT_TOOL", T="4")
+p.docked[2] = False
+moves = len(p.moves)
+err = run(p, "SELECT_TOOL", T="1")
+check("lock: two docks empty: which one it holds isn't known, refused (%s)"
+      % (err,), err and mod.mounted() == -2 and p.hold[1] == 4
+      and len(p.moves) == moves)
+err = run(p, "SELECT_TOOL", T="0")
+check("... nor may T0 take over from it (%s)" % (err,),
+      err and len(p.moves) == moves)
+p.said = []
+run(p, "TOOLCHANGE_INFO")
+check("lock: said in the errors", "lock closed" in mod.explain())
+p, mod = machine(M1D, (0,), kind=Locked, **LOCKS)
+p.jam = 'open'
+err = run(p, "SELECT_TOOL", T="2")
+check("lock: it stays open at the pick-up: stops (%s)" % (err,),
+      err and "TURN_OFF_HEATERS" in p.ran and p.hold[1] == -1)
+p, mod = machine(M1D, (0,), kind=Locked, **LOCKS)
+p.docked[3] = False
+check("lock: open with a dock empty: that head is away",
+      mod.tool_state(3) == mc.AWAY and mod.mounted() == -2)
+run(p, "SELECT_TOOL", T="0")
+try:
+    mod._check(1, mc.IN_DOCK)
+    ok = False
+except Err:
+    ok = True
+p.closed[1] = True
+try:
+    mod._check(1, mc.IN_DOCK)
+except Err:
+    ok = False
+check("lock: a check at the dock wants it closed", ok)
+for name, options in (
+        ("no such lock", {'lock_buttons': "-, nothing"}),
+        ("no such motor", {'extruder_motor': "-, nothing"}),
+        ("three names for two carriages", {'lock_buttons': "-, a, b"})):
+    try:
+        machine(M1D, (0,), kind=Locked, **dict(LOCKS, **options))
+        ok = False
+    except Err:
+        ok = True
+    check("lock: %s: refused at the start" % (name,), ok)
+
 for what, layout, fixed in (("a head twice", ((0, 1), (1, 2)), ()),
                             ("one missing", ((0,), (2,)), ()),
                             ("a fixed head with others", ((0, 1), (2,)),

@@ -907,7 +907,7 @@ check("put away while it waited: dropped from the queue, not heated",
 # --- Pressure advance per tool on the shared motor --------------------------
 p, mod = make()
 check("PA: every tool starts at the motor's own (0.02)",
-      mod.pa == [0.02] * 4 and mod.motor == 'extruder')
+      mod.pa == [0.02] * 4 and mod.motors == ['extruder'] * 4)
 p.mount(1)
 p.pa_applied[:] = []
 run(p, "SET_PRESSURE_ADVANCE", ADVANCE="0.045")
@@ -933,6 +933,44 @@ check("PA with no tool in use and none named: kept for the active"
       " extruder's tool (T%s), the motor untouched" % (act,),
       err is None and act is not None and mod.pa[act] == 0.1
       and p.pa_applied == [])
+
+# Two carriages (as the Sovol M1D): T0's own motor, one for T1 to T3, which
+# is nobody's hotend. The changer says so
+Changer.extruder_motor = lambda self, n: 'changer' if n else None
+objects = Printer.__init__
+
+
+def with_motor(self, *a, **kw):
+    objects(self, *a, **kw)
+    self.objects['extruder_stepper changer'] = Extruder(None, motor=True)
+    self.objects['extruder_stepper changer'].extruder_stepper.config_pa = .05
+
+
+Printer.__init__ = with_motor
+p, mod = make()
+check("PA, two motors: each tool starts at its motor's (%s)" % (mod.pa,),
+      mod.motors == ['extruder'] + ['changer'] * 3
+      and mod.pa == [.02, .05, .05, .05])
+p.mount(2)
+p.pa_applied[:] = []
+run(p, "ACTIVATE_EXTRUDER", EXTRUDER="extruder2")
+run(p, "SET_PRESSURE_ADVANCE", ADVANCE="0.07")
+check("PA, two motors: T2's on the changer's motor, T0's left alone",
+      p.pa_applied and all(a['EXTRUDER'] == 'changer' for a in p.pa_applied)
+      and p.pa_applied[-1]['ADVANCE'] == "0.070000" and mod.pa[0] == .02)
+p.pa_applied[:] = []
+run(p, "SET_PRESSURE_ADVANCE", T="0", ADVANCE="0.03")
+check("PA, two motors: T0's goes to its own motor at once, parked or not",
+      [a['EXTRUDER'] for a in p.pa_applied] == ['extruder'])
+p.pa_applied[:] = []
+run(p, "SET_PRESSURE_ADVANCE", T="1", ADVANCE="0.04")
+check("PA, two motors: T1's waits for its pick-up", p.pa_applied == []
+      and mod.pa[1] == .04)
+Changer.extruder_motor = lambda self, n: None
+p, mod = make()
+check("PA, a motor per head: Klipper's own", mod.orig_pa is None)
+del Changer.extruder_motor
+Printer.__init__ = objects
 p, mod = make({'pressure_advance': "0.02, 0.03, 0.04, 0.05"})
 check("PA from config, one per tool", mod.pa == [0.02, 0.03, 0.04, 0.05]
       and mod.get_status(0)['pressure_advance'] == mod.pa)
