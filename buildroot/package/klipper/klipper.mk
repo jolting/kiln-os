@@ -89,6 +89,8 @@ define KLIPPER_INSTALL_KILN
 	# ([kiln_tools]; the Creator 5's print.cfg includes it)
 	$(INSTALL) -D -m 0644 $(KLIPPER_AD5X)/common/kiln-tools.cfg \
 		$(TARGET_DIR)/usr/share/ad5x/config/kiln-tools.cfg
+	$(INSTALL) -D -m 0644 $(KLIPPER_AD5X)/common/kiln-multihead.cfg \
+		$(TARGET_DIR)/usr/share/ad5x/config/kiln-multihead.cfg
 	# Shipped plugins (docs/plugins.md), read-only; the printer's
 	# plugins.cfg says which are on
 	rm -rf $(TARGET_DIR)/usr/share/ad5x/plugins

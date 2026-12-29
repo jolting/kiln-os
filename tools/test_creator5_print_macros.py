@@ -52,7 +52,9 @@ def check(name, cond):
 INSTALLED = {"/usr/share/ad5x/config/kiln-print.cfg":
              os.path.join(ROOT, "klipper", "common", "kiln-print.cfg"),
              "/usr/share/ad5x/config/kiln-tools.cfg":
-             os.path.join(ROOT, "klipper", "common", "kiln-tools.cfg")}
+             os.path.join(ROOT, "klipper", "common", "kiln-tools.cfg"),
+             "/usr/share/ad5x/config/kiln-multihead.cfg":
+             os.path.join(ROOT, "klipper", "common", "kiln-multihead.cfg")}
 
 
 def read_cfg(path):
@@ -184,6 +186,8 @@ class Sim:
         self.materials = [('PLA', '#FF8800'), ('PETG', None), (None, None),
                           ('ABS', '101010')]
         self.tc_status = 'ready'
+        self.failure = ''
+        self.change_fails = []      # errors of the next changes, in turn
         self.active_extruder = 0
         self.paused = False
         self.pause_saved = None
@@ -236,7 +240,8 @@ class Sim:
         if self.has_tc:
             p['creator5_toolchange'] = dict(self.tc)
             p['toolchanger'] = {'tool_number': self.mounted,
-                                'status': self.tc_status}
+                                'status': self.tc_status,
+                                'failure': self.failure}
         p['fan'] = {'speed': self.fan}
         p['creator5_nozzle_floor'] = {'sources': list(self.sources)}
         for n in range(4):
@@ -502,6 +507,9 @@ class Sim:
     def do_SAVE_GCODE_STATE(self, p):
         self.saved_states[p.get('NAME', 'default')] = (
             self.absolute, self.abs_e, dict(self.gpos_base))
+        if p.get('NAME') == 'PAUSE_STATE':      # Klipper's PAUSE and RESUME
+            self.pause_saved = (self.gcode_position(), self.absolute,
+                                self.abs_e)
 
     def do_RESTORE_GCODE_STATE(self, p):
         st = self.saved_states.get(p.get('NAME', 'default'))
@@ -657,6 +665,16 @@ class Sim:
     def do_SELECT_TOOL(self, p):
         n = int(p['T'])
         if self.mounted == n:
+            return
+        if self.change_fails:
+            # As kiln_multihead_change: the heaters off, then ON_FAIL's
+            # macro instead of the error. A string: that error; a number:
+            # that tool stays on (-1 none)
+            self.failure, self.mounted = self.change_fails.pop(0)
+            self.run("TURN_OFF_HEATERS")
+            if 'ON_FAIL' not in p:
+                raise CommandError(self.failure)
+            self.run("%s T=%d" % (p['ON_FAIL'], n))
             return
         self.gate(n)
         if self.tc['dry_run']:
@@ -2042,6 +2060,119 @@ for speed in (600., 300., 100.):
           % (speed, [e for e in errs if e], sorted(set(fast))),
           not [e for e in errs if e] and fast
           and all(f == speed * 60. for f in fast))
+
+# --- A tool change that fails in a print (kiln-multihead.cfg) --------------
+WHY = "SELECT_TOOL T=2 failed: T2 is docked, expected in dock, gripped"
+
+
+def failed_sim(mounted=-1, times=1, relative=False):
+    """T1 -> T2 in a print, T1 put back and T2 not picked up"""
+    s = change_sim(relative=relative)
+    s.sd = 1000
+    s.start = s.gcode_position()
+    s.change_fails = [(WHY, mounted)] * times
+    s.err = attempt(s, "_KILN_TOOL_CHANGE T=2")
+    return s
+
+
+s = failed_sim()
+check("failed change: no error, the print is paused (%s)" % (s.err,),
+      s.err is None and s.paused and s.state == 'paused'
+      and s.var('_KILN_CHANGE', 'tool') == 2)
+check("... the nozzles off, the bed as it was",
+      all(s.targets[e] == 0. for e in EXTRUDERS)
+      and s.targets['heater_bed'] == 60.)
+i = first(s, '_KILN_CHANGE_FAILED')
+check("... nothing moves after it, no pause park",
+      not any(c in ('G1', 'G28', 'TRASH_OFFSET', 'SELECT_TOOL')
+              for _l, c, _p in s.log[i:]))
+check("... the error says what happened and what to do (%s)" % (s.said[-1:],),
+      s.said[-1].startswith(WHY) and "resume" in s.said[-1])
+s.log = []
+err = attempt(s, "RESUME")
+g = s.gcode_position()
+check("RESUME: T2 picked up, heated to the print's 240, back where it was"
+      " (%s, %s)" % (err, g),
+      err is None and not s.paused and s.state == 'printing'
+      and s.mounted == 2 and s.targets['extruder2'] == 240.
+      and all(abs(g[a] - s.start[a]) < 1e-6 for a in 'xyz'))
+check("... through SELECT_TOOL's RETRY, the part fan as before, T2's offset",
+      lines(s, 'SELECT_TOOL') == ["SELECT_TOOL T=2 RETURN=0 RETRY=1"
+                                    " ON_FAIL=_KILN_CHANGE_FAILED_AGAIN"]
+      and abs(s.fan - 128 / 255.) < 1e-9
+      and s.gpos_base == {'x': 0.2, 'y': -0.2, 'z': DROPS[2]})
+check("... and it is forgotten", s.var('_KILN_CHANGE', 'tool') == -1)
+s.log = []
+err = attempt(s, "_KILN_TOOL_CHANGE T=1")
+check("the next change is an ordinary one (%s)" % (err,),
+      err is None and s.mounted == 1 and not s.paused)
+
+s = failed_sim(relative=True)
+err = attempt(s, "RESUME")
+check("RESUME: the print's relative modes back (%s)" % (err,),
+      err is None and not s.absolute and not s.abs_e)
+
+s = failed_sim(times=2)
+err = attempt(s, "RESUME")
+check("RESUME that fails again: an error, still paused, still T2 (%s)" % (
+    err,), err and WHY in err and s.paused
+      and s.var('_KILN_CHANGE', 'tool') == 2)
+check("... the bed still warm, the nozzles off",
+      s.targets['heater_bed'] == 60.
+      and all(s.targets[e] == 0. for e in EXTRUDERS))
+err = attempt(s, "RESUME")
+check("... and the next RESUME goes on (%s)" % (err,),
+      err is None and s.mounted == 2 and s.state == 'printing'
+      and s.targets['heater_bed'] == 60.)
+
+# What the Sovol M1D's config got wrong: changes by hand in between
+for hand in (["T=0"], ["T=0", "T=2"], ["T=3", "T=1"]):
+    for heat in (False, True):
+        s = failed_sim()
+        if heat:
+            s.run("KILN_TOOL_TEMP T=0 S=200\nKILN_TOOL_TEMP T=3 S=200")
+        s.run("G91\nG1 Z20 F600\nG90\nM83")
+        errs = [attempt(s, "_KILN_TOOL_CHANGE " + h) for h in hand]
+        err = attempt(s, "RESUME")
+        g = s.gcode_position()
+        check("by hand %s%s, 20 mm up, M83: RESUME goes on with T2, the"
+              " print's height and modes (%s %s %s)" % (
+                  " ".join(hand), " hot" if heat else "", errs, err, g),
+              errs == [None] * len(hand) and err is None and s.mounted == 2
+              and s.targets['extruder2'] == 240. and s.absolute and s.abs_e
+              and all(abs(g[a] - s.start[a]) < 1e-6 for a in 'xyz'))
+
+s = failed_sim()
+s.filament[2] = False
+s.macros['_KILN_RUNOUT']['variables']['use_tail'] = 0
+err = attempt(s, "RESUME")
+check("no filament at T2: refused, still paused (%s)" % (err,),
+      err and "no filament" in err and s.paused
+      and s.var('_KILN_CHANGE', 'tool') == 2)
+s.filament[2] = True
+err = attempt(s, "RESUME")
+check("... loaded: goes on (%s)" % (err,), err is None and s.mounted == 2
+      and s.state == 'printing')
+
+s = failed_sim(mounted=1)
+s.log = []
+err = attempt(s, "CANCEL_PRINT")
+check("CANCEL_PRINT: heaters off, the bed down, no dock, no X/Y move (%s)"
+      % (err,), err is None and not s.paused
+      and all(v == 0 for v in s.targets.values())
+      and first(s, 'UNSELECT_TOOL') is None and s.mounted == 1
+      and not any(c == 'G1' and ('X' in p or 'Y' in p) for _l, c, p in s.log)
+      and s.var('_KILN_CHANGE', 'tool') == -1)
+
+s = change_sim()        # typed in the console, no file running
+s.sd = None
+s.change_fails = [(WHY, -1)]
+err = attempt(s, "_KILN_TOOL_CHANGE T=2")
+check("no print: the error as before, no pause (%s)" % (err,),
+      err and WHY in err and not s.paused)
+SHARED = open(INSTALLED["/usr/share/ad5x/config/kiln-multihead.cfg"]).read()
+check("kiln-multihead.cfg names no printer's own module",
+      "creator5" not in SHARED.split("[gcode_macro", 1)[1])
 
 print("all passed" if not fails else "%d failed" % fails)
 sys.exit(1 if fails else 0)

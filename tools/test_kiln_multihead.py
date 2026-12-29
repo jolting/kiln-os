@@ -325,6 +325,28 @@ p.in_dock[3] = False
 err = run(p, "SELECT_TOOL", T="1")
 check("another head missing: no retry", err and p.contacts_fail == 0)
 
+# After a failure: ON_FAIL's macro, then RETRY
+p, mod = changer(contacts_fail=1)
+err = run(p, "SELECT_TOOL", T="1", ON_FAIL="PAUSED")
+check("ON_FAIL: its macro instead of the error (%s)" % (err,), err is None
+      and p.ran[-1] == "PAUSED T=1" and "TURN_OFF_HEATERS" in p.ran
+      and p.objects['toolchanger'].get_status(0.)['failure'])
+moves = len(p.moves)
+err = run(p, "SELECT_TOOL", T="1", RETRY=1)
+check("RETRY: T1 not seen anywhere: refused, nothing moves (%s)" % (err,),
+      err and "T1 away" in err and len(p.moves) == moves)
+p.on, p.in_dock[1] = -1, True       # put in its dock by hand
+err = run(p, "SELECT_TOOL", T="1", RETRY=1)
+check("... put back by hand: picked up (%s)" % (err,), err is None
+      and mod.tool_number() == 1)
+p, mod = changer(contacts_fail=1)
+run(p, "SELECT_TOOL", T="1", ON_FAIL="PAUSED")
+p.in_dock[3] = False
+moves = len(p.moves)
+err = run(p, "SELECT_TOOL", T="0", RETRY=1)
+check("RETRY: another head missing: refused, nothing moves (%s)" % (err,),
+      err and "T3" in err and len(p.moves) == moves)
+
 # --- Several carriages
 class Carriages(Printer):
     """Any number of carriages on one gantry: each parks past the end of X

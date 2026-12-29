@@ -334,6 +334,9 @@ class Printer:
     def get_reactor(self):
         return self.reactor
 
+    def is_shutdown(self):
+        return False
+
     def lookup_object(self, name, default=sentinel):
         if name in self.objects:
             return self.objects[name]
@@ -1649,6 +1652,107 @@ check("a release that never opens: stops in the dock, the lock motor at rest"
       and p.toolhead.moves[-1][0] == (DOCK_X[2], DOCK_Y[2], None))
 p, vref, err = failing("G4 P")
 check("... also when it fails after the release", err and vref.value == .05)
+
+# --- SELECT_TOOL ON_FAIL and RETRY: after a failed change ----------------
+def pressed(p):
+    """The G-code lines of the grip motor's moves so far"""
+    return [r for r in p.gcode.ran if r.startswith("MANUAL_STEPPER")]
+
+
+def stuck(change=lambda d: None, on=2, to="1", match=None, **params):
+    """A change that fails: the grip motor does nothing (no match), or the
+    line with match raises"""
+    p, mod = make({'enable': True, 'dry_run': False})
+    if on is not None:
+        p.set_tool(on, False, True)
+    d = Docks(p, on)
+    docks = p.gcode.hook
+
+    def hook(line):
+        if match is None and line.startswith("MANUAL_STEPPER"):
+            return
+        if match is not None and match in line:
+            raise CommandError("No trigger")
+        docks(line)
+    p.gcode.hook = hook
+    err = run(p, "SELECT_TOOL", T=to, **params)
+    p.gcode.hook = docks
+    p.failed_moves = len(p.toolhead.moves)
+    return p, mod, d, err
+
+
+p, mod, d, err = stuck(on=None, to="0", ON_FAIL="_KILN_CHANGE_FAILED")
+check("ON_FAIL: no error, its macro last, with the tool (%s)" % (err,),
+      err is None and p.gcode.ran[-1] == "_KILN_CHANGE_FAILED T=0")
+fail = status(p, 'toolchanger')['failure']
+check("... the reason for its message, nothing in it that ends one (%s)"
+      % (fail,), "T0 is docked" in fail and not set(fail) & set('"#;\n'))
+where = p.toolhead.pos[:2]
+check("... nothing moved after the failure, the head still in the dock",
+      where == [DOCK_X[0], DOCK_Y[0]])
+err = run(p, "SELECT_TOOL", T="0", RETRY=1)
+again = p.toolhead.moves[p.failed_moves:]
+check("RETRY: T0 on the carriage (%s)" % (err,),
+      err is None and status(p, 'toolchanger')['tool_number'] == 0)
+check("RETRY: first straight out of the dock at dock_speed (%s)" % (
+    again[:1],), again[0][0][0] == mod.approach_x
+      and again[0][0][1] in (None, DOCK_Y[0]) and again[0][1] == 20.)
+check("RETRY: every move in the docks as the tool change's",
+      all(d == 1 for d in p.toolhead.zone_depths))
+
+p, mod, d, err = stuck(match="STOP_ON_ENDSTOP", ON_FAIL="X")
+n = len(pressed(p))
+err2 = run(p, "SELECT_TOOL", T="1", RETRY=1)
+check("the lock never opened (T2 in its dock, gripped): opened again before"
+      " the head leaves, then T1 (%s, %s)" % (err, err2),
+      err is None and err2 is None
+      and "STOP_ON_ENDSTOP" in pressed(p)[n]
+      and status(p, 'toolchanger')['tool_number'] == 1)
+
+p, mod = make({'enable': True, 'dry_run': False})
+p.set_tool(2, False, True)
+err = run(p, "SELECT_TOOL", T="1", ON_FAIL="X")   # T2's dock switch is dead
+d = Docks(p, 2)
+d.at = 2
+p.set_tool(2, False, True)
+n, m = len(pressed(p)), len(p.toolhead.moves)
+err = run(p, "SELECT_TOOL", T="1", RETRY=1)
+check("T2 at its dock, the dock switch open: out with T2 held, then the"
+      " change from the start (%s)" % (err,),
+      err is None and p.toolhead.moves[m][0][0] == mod.approach_x
+      and status(p, 'toolchanger')['tool_number'] == 1)
+
+for name, setup, words in (
+        ("T0 gone", lambda p: p.set_tool(0, False, False), "T0 away"),
+        ("another one held", lambda p: p.set_tool(3, False, True),
+         "T3 on the carriage")):
+    p, mod, d, err = stuck(on=None, to="0", ON_FAIL="X")
+    setup(p)
+    m, n = len(p.toolhead.moves), len(p.gcode.ran)
+    err = run(p, "SELECT_TOOL", T="0", RETRY=1)
+    check("RETRY refused, nothing moves: %s (%s)" % (name, err),
+          err and words in err and len(p.toolhead.moves) == m
+          and not pressed(p)[len([r for r in p.gcode.ran[:n]
+                                  if r.startswith("MANUAL_STEPPER")]):])
+p, mod, d, err = stuck(on=None, to="0", ON_FAIL="X")
+p.toolhead.pos[1] = (DOCK_Y[0] + DOCK_Y[1]) / 2.
+m = len(p.toolhead.moves)
+err = run(p, "SELECT_TOOL", T="0", RETRY=1)
+check("RETRY refused between two docks (%s)" % (err,),
+      err and "in front of none" in err and len(p.toolhead.moves) == m)
+p, mod, d, err = stuck(on=None, to="0", ON_FAIL="X")
+unhomed(p)
+m = len(p.toolhead.moves)
+err = run(p, "SELECT_TOOL", T="0", RETRY=1)
+check("RETRY refused with the motors off since (%s)" % (err,),
+      err and "not homed" in err and len(p.toolhead.moves) == m)
+p, mod = make({'enable': True, 'dry_run': False})
+Docks(p, None)
+err = run(p, "SELECT_TOOL", T="0", RETRY=1)
+check("RETRY with the head on the bed side: the change alone (%s)" % (err,),
+      err is None and p.gcode.ran == [
+          s for s in mod.last_plan if not s.startswith((
+              "MOVE", "CHECK", "PHASE", "NOTE SENSOR", "RESET SENSOR"))])
 
 print("%d failed" % (fails,) if fails else "all passed")
 sys.exit(1 if fails else 0)

@@ -291,6 +291,34 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
     def after_failure(self):
         self._rest_lock()
 
+    def way_out(self):
+        """Out of the dock a failed change left the carriage in: straight
+        out along X at dock_speed. With the tool seated in its dock the lock
+        is opened first; with the dock switch open and the grip closed the
+        tool comes along, as after a pick-up"""
+        pos = self.printer.lookup_object('toolhead').get_position()
+        zone = self.printer.lookup_object('creator5_dock_zone')
+        if not zone.inside(pos[0], pos[1]):
+            return []
+        docks = self.docks()
+        n = next((i for i, y in enumerate(docks[1])
+                  if abs(y - pos[1]) < .5), None)
+        if n is None:
+            raise self.gcode.error("the head is among the docks, but in front"
+                                   " of none (X %.1f Y %.1f)" % tuple(pos[:2]))
+        off = [i for i in range(self.tools)
+               if i != n and self.tool_state(i) != DOCKED]
+        state = self.tool_state(n)
+        if off or state == kiln_multihead_change.AWAY:
+            raise self.gcode.error("the head is at T%d's dock and the switches"
+                                   " don't say that it can leave (%s)"
+                                   % (n, self.explain()))
+        # (y as it is: an exact straight line out)
+        out = ('move', self.approach_x, None, None, self.dock_speed)
+        if state == CARRIAGE:
+            return [out, ('check', n, CARRIAGE)]
+        return self._release_steps() + [out, ('check', n, DOCKED)]
+
     def activate_steps(self, n):
         # One motor for all four tools
         shared = kiln_multihead_change.MultiheadChange

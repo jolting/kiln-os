@@ -107,7 +107,9 @@ class ToolchangerView:
                   # The mounted head's height inside the live Z offset
                   # (gcode_move.homing_origin): the rest of it is what
                   # somebody adjusted. A screen shows that part
-                  'head_z_offset': o.head_z_offset()}
+                  'head_z_offset': o.head_z_offset(),
+                  # The last change's error that ON_FAIL took
+                  'failure': o.failure}
         status.update(o.carriage_status())
         return status
 
@@ -219,6 +221,14 @@ class MultiheadChange:
         to be safe may be tried again."""
         return None
 
+    def way_out(self):
+        """The steps from where a failed change left the carriage to where
+        the next one may start (out of a dock, slowly), for SELECT_TOOL
+        RETRY=1; [] when it is there already. Go by the switches
+        (tool_state) and raise self.gcode.error when they don't say what is
+        safe: nothing has moved then"""
+        return []
+
     # --- The shared part ---------------------------------------------------
     def __init__(self, config):
         self.tools = self.TOOLS
@@ -288,6 +298,7 @@ class MultiheadChange:
         self.phase = ''
         self.target_tool = -1
         self.last_error = ''
+        self.failure = ''       # the same for ON_FAIL's macro
         self.last_plan = []
         # The Z a change last set as the head's G-code offset. Whoever saves
         # a new height for the mounted head and moves the live offset with it
@@ -864,12 +875,64 @@ class MultiheadChange:
                              % (raw, self.tools - 1))
         return n
 
-    cmd_SELECT_TOOL_help = "Change to head T=<n> (refused unless enable: True)"
+    def _start_again(self, what):
+        """Before a failed change is tried again (RETRY=1): the carriage out
+        of the dock it was left in (way_out), then every head must be in its
+        dock or on a carriage"""
+        try:
+            why = self.check_setup() or self.check_docks()
+            now = self.reactor.monotonic()
+            homed = self.printer.lookup_object('toolhead').get_status(
+                now).get('homed_axes', '')
+            if why is None and not self.enable:
+                why = "tool change is off ([%s] enable: False)" % (self.NAME,)
+            missing = [a for a in self.homed_axes if a not in homed]
+            if why is None and missing:
+                why = ("the motors have been off (%s not homed), so the"
+                       " print can't go on" % ("".join(missing),))
+            if why is not None:
+                raise self.gcode.error(why)
+            steps = self.way_out()
+            if steps and not self.dry_run:
+                logging.info("%s: %s: out of the dock first:\n%s", self.NAME,
+                             what, "\n".join(self.describe(s)
+                                             for s in steps))
+                self.status = 'changing'
+                self._run(steps)
+                self.status, self.phase = 'ready', ''
+            if self.mounted() == -2:
+                raise self.gcode.error(
+                    "a head is neither in its dock nor on the carriage (%s)"
+                    % (self.explain(),))
+        except self.gcode.error as e:
+            if self.status == 'changing':
+                self.status, self.phase = 'error', ''
+                self.after_failure()
+            self.last_error = "%s not tried again: %s" % (what, e)
+            raise self.gcode.error(self.last_error)
+
+    cmd_SELECT_TOOL_help = ("Change to head T=<n> (refused unless enable:"
+                            " True) [RETURN=0] [RETRY=1: after a failed"
+                            " change] [ON_FAIL=<macro>: run with T=<n>"
+                            " instead of an error]")
 
     def cmd_SELECT_TOOL(self, gcmd):
         target = self._tool_param(gcmd)
-        self._change_at(gcmd, "SELECT_TOOL T=%d" % (target,), target,
-                        back=bool(gcmd.get_int('RETURN', 1)))
+        what = "SELECT_TOOL T=%d" % (target,)
+        on_fail = gcmd.get('ON_FAIL', None)
+        try:
+            if gcmd.get_int('RETRY', 0):
+                self._start_again(what)
+            self._change_at(gcmd, what, target,
+                            back=bool(gcmd.get_int('RETURN', 1)))
+        except self.gcode.error as e:
+            # A stopped printer can't pause: the error goes on
+            if on_fail is None or self.printer.is_shutdown():
+                raise
+            # (for a MSG="...": without what ends a parameter or a line)
+            self.failure = " ".join(
+                "".join(c for c in str(e) if c not in '"\\#;').split())
+            self.gcode.run_script_from_command("%s T=%d" % (on_fail, target))
 
     cmd_UNSELECT_TOOL_help = ("Put the head in use back in its dock (T=<n>:"
                               " one that another carriage holds; refused"

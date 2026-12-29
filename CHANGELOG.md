@@ -11,6 +11,8 @@ the issue: it is closed by hand after the release.
 
 ## Unreleased
 
+- Creator 5 (experimental): **a tool change that fails in a print pauses it instead of ending it.** Nothing moves, the nozzles go off and the bed stays warm. Put the tool right, then Resume: the head comes out of the dock, the change is done again and the print goes on where it was. Changing tools by hand in between doesn't matter. Run in the simulator, not on a printer yet. The macros are shared by printers with several heads (`kiln-multihead.cfg`).
+
 - **A setup step whose result has an apostrophe no longer stops the printer.** Saving it ended in "Internal error on command: SAVE_VARIABLE" and Klipper shut down.
 
 - Creator 5 (experimental): **All heaters: every hotend and the bed tuned in one run.** The guided calibration tuned only the toolhead in use. `KILN_TUNE_HEATERS` (Calibration, All heaters) does T0 to T3 and the bed one after the other and saves by itself; it is part of the first setup and can be skipped there. Not run on a printer yet.

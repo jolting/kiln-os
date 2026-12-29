@@ -640,6 +640,8 @@ start and end, the alignment tests, the Z paper test) pass `AWAY=0` and stay whe
    OpenCreator and zMod (the owner's decision, 2026-12-17; the 2026-12-10 rule that every
    target be 0 is gone, and so are `allow_hot` and `cold_temp`: a config that still sets them
    stops at start-up). A change that fails once it has started turns every heater off.
+   In a print the bed stays warm, the print pauses and `RESUME` tries again
+   (`docs/multihead/README.md`, "When a change fails in a print").
 4. The switches agree (`tool_number` is not -2), and the tool to pick is in its dock.
 5. The dock positions are known: `dock_x` and `dock_y` (four values each) in the section,
    else `unit.cfg`'s `dock_x_t0`…`dock_y_t3` in `[gcode_macro _KILN_UNIT]` (`unit_macro`),
