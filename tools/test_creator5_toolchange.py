@@ -25,7 +25,7 @@ extras.__path__ = [os.path.join(ROOT, "klipper", d, "extras")
                    for d in ("creator5", "common")]
 sys.modules["extras"] = extras
 tc = importlib.import_module("extras.creator5_toolchange")
-import creator5_dock_zone as dz  # noqa: E402
+dz = importlib.import_module("extras.creator5_dock_zone")
 
 logging.disable(logging.CRITICAL)
 fails = 0

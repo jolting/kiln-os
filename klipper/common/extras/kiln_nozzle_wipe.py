@@ -114,6 +114,8 @@ import ast
 import logging
 import math
 
+from .kiln_dock_zone import enters
+
 # kind: (strokes, step between strokes, press below the touch height)
 KINDS = {'silicone': (2, 0., .3), 'brush': (6, 1., 1.),
          'bed_edge': (2, 0., 0.), 'pad': (10, .2, 0.)}
@@ -132,32 +134,6 @@ DIRECTIONS = {'x': (1., 0.), '-x': (-1., 0.), 'y': (0., 1.),
 MIN_LENGTH, MAX_LENGTH = 2., 50.
 XY_STEPS = (10., 1., .1)
 EPS = 0.000001
-
-
-def _enters(p0, p1, box):
-    """Where (0-1 along it) the straight path p0-p1 (x, y) first has a point
-    strictly inside box (x0, y0, x1, y1), else None: edges are outside, as
-    creator5_dock_zone's (a path along an edge or ending on one is
-    allowed). Liang-Barsky on the box shrunk by EPS"""
-    x0, y0, x1, y1 = box[0] + EPS, box[1] + EPS, box[2] - EPS, box[3] - EPS
-    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-    t0, t1 = 0., 1.
-    for p, q in ((-dx, p0[0] - x0), (dx, x1 - p0[0]),
-                 (-dy, p0[1] - y0), (dy, y1 - p0[1])):
-        if p == 0.:
-            if q < 0.:
-                return None
-            continue
-        t = q / p
-        if p < 0.:
-            if t > t1:
-                return None
-            t0 = max(t0, t)
-        else:
-            if t < t0:
-                return None
-            t1 = min(t1, t)
-    return t0 if t0 <= t1 else None
 Z_STEPS = (2., .5, .1)
 # the setup's jog: answer key -> (axis, sign)
 JOG_XY = {'xm': ('x', -1.), 'xp': ('x', 1.), 'ym': ('y', -1.),
@@ -384,7 +360,7 @@ class KilnNozzleWipe:
                     return "%s %.2f is outside %.1f-%.1f" % (name, v, mn, mx)
         p0, p1 = (a[0] + o.x, a[1] + o.y), (b[0] + o.x, b[1] + o.y)
         for box in self.keep_out:
-            t = _enters(p0, p1, box)
+            t = enters(p0, p1, box)
             if t is not None:
                 at = (p0[0] + (p1[0] - p0[0]) * t,
                       p0[1] + (p1[1] - p0[1]) * t)

@@ -11,7 +11,7 @@ the issue: it is closed by hand after the release.
 
 ## Unreleased
 
-- For people porting printers with several heads: the shared change code takes one lock switch instead of a grip switch per head (`lock_buttons`), an extruder motor per carriage (`extruder_motor`), and part fans that are shared, per carriage or per head (`tool.multi`'s new `part_fan` in `device.toml`). `docs/multihead/m1d/` has a starting point for the Sovol M1D, for the simulator only. Nothing changes on the Creator 5.
+- For people porting printers with several heads: the shared change code takes one lock switch instead of a grip switch per head (`lock_buttons`), an extruder motor per carriage (`extruder_motor`), and part fans that are shared, per carriage or per head (`tool.multi`'s new `part_fan` in `device.toml`). The guard that keeps other moves out of the tool docks is shared too (`[kiln_dock_zone]`), for docks along X or Y. `docs/multihead/m1d/` has a starting point for the Sovol M1D, for the simulator only. Nothing changes on the Creator 5.
 
 - Creator 5 (experimental): **a tool change that fails in a print pauses it instead of ending it.** Nothing moves, the nozzles go off and the bed stays warm. Put the tool right, then Resume: the head comes out of the dock, the change is done again and the print goes on where it was. Changing tools by hand in between doesn't matter. Run in the simulator, not on a printer yet. The macros are shared by printers with several heads (`kiln-multihead.cfg`).
 

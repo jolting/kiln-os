@@ -167,6 +167,9 @@ class MultiheadChange:
     # printer is always one
     FIXED = ()
     EXTRUDER_MOTOR = "-"    # the default of extruder_motor
+    # The section that keeps other moves out of the docks (kiln_dock_zone or
+    # the printer's own of it); None: the printer has none
+    DOCK_ZONE = None
     RETRIES = False     # the module has retry_steps (option change_retries)
     MOTION_SENSORS = None   # the default of motion_sensors; None: optional
 
@@ -251,6 +254,9 @@ class MultiheadChange:
 
     def check_setup(self):
         """None, or why no change can run (a missing section)"""
+        if self.DOCK_ZONE is not None and self.dock_zone() is None:
+            return ("no [%s]: other moves can't be kept out of the docks"
+                    % (self.DOCK_ZONE,))
         return None
 
     def check_docks(self):
@@ -260,9 +266,20 @@ class MultiheadChange:
         return None
 
     def dock_moves(self):
-        """A context for the change's moves, for a printer that refuses
-        other moves near its docks"""
-        return contextlib.nullcontext()
+        """A context for the change's moves: the only ones that may enter
+        the docks' area"""
+        zone = self.dock_zone()
+        return contextlib.nullcontext() if zone is None \
+            else zone.tool_change()
+
+    def dock_zone(self):
+        return None if self.DOCK_ZONE is None else \
+            self.printer.lookup_object(self.DOCK_ZONE, None)
+
+    def dock_lane(self):
+        """Where the head travels in front of the docks, on the axis that
+        goes into them (dock_zone checks it), or None"""
+        return None
 
     def tool_floor(self, n):
         """The lowest Z head n may be at, or None"""

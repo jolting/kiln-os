@@ -147,6 +147,7 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
     """The Creator 5's docks and grip motor; the change itself is
     kiln_multihead_change's (docs/multihead.md)"""
     NAME = "creator5_toolchange"
+    DOCK_ZONE = "creator5_dock_zone"
     EXTRUDER_MOTOR = "extruder"     # one motor for all four tools
     MOTION_SENSORS = "motion_t0, motion_t1, motion_t2, motion_t3"
 
@@ -240,10 +241,7 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
         if self.printer.lookup_object('creator5_nozzle_floor', None) is None:
             return ("no [creator5_nozzle_floor] (creator5.cfg has it): a"
                     " tool's Z floor can't be kept")
-        if self.printer.lookup_object('creator5_dock_zone', None) is None:
-            return ("no [creator5_dock_zone] (creator5.cfg has it): other"
-                    " moves can't be kept out of the docks")
-        return None
+        return kiln_multihead_change.MultiheadChange.check_setup(self)
 
     def check_docks(self):
         docks = self.docks()
@@ -258,7 +256,7 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
         if self.approach_x > min(docks[0]) - 10.:
             return ("approach_x %.1f is not at least 10 mm in front of the"
                     " docks (X %.1f)" % (self.approach_x, min(docks[0])))
-        why = self.printer.lookup_object('creator5_dock_zone').covers(docks)
+        why = self.dock_zone().covers(dict(enumerate(zip(*docks))))
         if why is not None:
             return why
         for name in ('manual_stepper ' + self.grip_stepper,
@@ -267,10 +265,8 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
                 return "no [%s] (creator5.cfg has it)" % (name,)
         return None
 
-    def dock_moves(self):
-        # Only these moves may enter the docks' area ([creator5_dock_zone]
-        # refuses every other move into it)
-        return self.printer.lookup_object('creator5_dock_zone').tool_change()
+    def dock_lane(self):
+        return self.approach_x
 
     def in_lane(self, pos):
         return pos[0] <= self.approach_x
@@ -297,8 +293,7 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
         is opened first; with the dock switch open and the grip closed the
         tool comes along, as after a pick-up"""
         pos = self.printer.lookup_object('toolhead').get_position()
-        zone = self.printer.lookup_object('creator5_dock_zone')
-        if not zone.inside(pos[0], pos[1]):
+        if not self.dock_zone().inside(pos[0], pos[1]):
             return []
         docks = self.docks()
         n = next((i for i, y in enumerate(docks[1])

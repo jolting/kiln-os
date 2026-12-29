@@ -35,6 +35,7 @@ class M1dToolchange(kiln_multihead_change.MultiheadChange):
     TOOLS = 7
     CARRIAGES = ((0,), (1, 2, 3, 4, 5, 6))
     FIXED = (0,)
+    DOCK_ZONE = "kiln_dock_zone"
 
     def __init__(self, config):
         kiln_multihead_change.MultiheadChange.__init__(self, config)
@@ -58,7 +59,11 @@ class M1dToolchange(kiln_multihead_change.MultiheadChange):
             return "dock_x and dock_y are not both set"
         if self.front_y > self.dock_y - 5.:
             return "front_y is not in front of the docks"
-        return None
+        return self.dock_zone().covers(
+            {n: (x, self.dock_y) for n, x in enumerate(self.dock_x, 1)})
+
+    def dock_lane(self):
+        return self.lane_y
 
     def in_lane(self, pos):
         return pos[1] <= self.lane_y
@@ -114,7 +119,7 @@ class M1dToolchange(kiln_multihead_change.MultiheadChange):
 
     def way_out(self):
         pos = self.printer.lookup_object('toolhead').get_position()
-        if pos[1] <= self.front_y:
+        if not self.dock_zone().inside(pos[0], pos[1]):
             return []
         n = next((i for i, x in enumerate(self.dock_x, 1)
                   if abs(x - pos[0]) < .5), None)

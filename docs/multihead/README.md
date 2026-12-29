@@ -18,6 +18,7 @@ kiln-sim's emulated boards, never on an M1D.
 | [`kiln_multihead_change.py`](../../klipper/common/extras/kiln_multihead_change.py) | Changing heads: `SELECT_TOOL`, `UNSELECT_TOOL`, the checks before anything moves, the plan, dry runs, the switches checked on the way, the stop on a failure, retries, the head's offset, its motion sensor, and the `toolchanger` and `tool T<n>` objects the screens read |
 | [`kiln_multihead_align.py`](../../klipper/common/extras/kiln_multihead_align.py) | Measuring where each nozzle is: touch down, touch around a circle, fit it, check it, work out the offsets from T0, save them (`TOOL_ALIGN_*`) |
 | [`kiln_multihead_offsets.py`](../../klipper/common/extras/kiln_multihead_offsets.py) | Keeps each head's X, Y, Z (`tool_offset_t<n>` in `[save_variables]`) |
+| [`kiln_dock_zone.py`](../../klipper/common/extras/kiln_dock_zone.py) | Keeps every other move out of the docks: a slicer's, a jog's, a macro's |
 | [`kiln_tools.py`](../../klipper/common/extras/kiln_tools.py) | Heating several hotends (`KILN_TOOL_TEMP`, idle temperatures, the limit on heating at once). It asks the change module which head is on |
 | [`test_kiln_multihead.py`](../../tools/test_kiln_multihead.py) | The shared code on a simulated U1-like machine, and on machines with one to four carriages |
 
@@ -117,6 +118,20 @@ a motor of its own keeps its own.
 **With several part fans**, `M106` and `M107` are the shared code's: the speed belongs to the print, and
 goes along to the head in use. The others are off. There is no `[fan]` then, each is a
 `[fan_generic]`. Macros read the speed as `printer.toolchanger.part_fan`, on every printer.
+
+## Keeping other moves out of the docks
+
+`[kiln_dock_zone]` refuses every move whose path enters the docks' area, unless the tool change runs
+it. It needs two things: `docks_at`, the way into a dock (`x+` on the Creator 5, `y+` on the M1D), and
+`keep_out`, the area as one or more boxes. A module that sets `DOCK_ZONE` changes no head without it.
+
+- A head left in a dock may only go straight out, slowly.
+- The axis that goes into the docks must home away from them, and homes first. With docks along Y,
+  Klipper's order is the wrong one, so `G28 X Y` homes Y, then X, and `G28 X` alone is refused while Y
+  isn't homed.
+- `FORCE_MOVE` and `SET_KINEMATIC_POSITION` are not checked.
+
+The Creator 5's `[creator5_dock_zone]` is this with its own boxes.
 
 ## When a change fails in a print
 

@@ -63,7 +63,7 @@ our unit yet). No Flashforge, OpenCreator or other project's code is in these fi
 | [`klipper/creator5/extras/creator5_nozzle_floor.py`](../../klipper/creator5/extras/creator5_nozzle_floor.py) | The Z floor with a tool on the carriage, `NOZZLE_FLOOR` ([Main board firmware](#main-board-firmware), "The floor with a tool on") |
 | `tools/test_creator5_nozzle_floor.py` | Its test (Python 3 only, stand-in printer) |
 | [`klipper/creator5/extras/creator5_dock_zone.py`](../../klipper/creator5/extras/creator5_dock_zone.py) | The tool docks' area: only the tool change's moves go into it ([Tool change](#tool-change), "The docks' area") |
-| `tools/test_creator5_dock_zone.py` | Its test (Python 3 only, stand-in printer) |
+| `tools/test_kiln_dock_zone.py` | Its test, with the shared guard's (Python 3 only, stand-in printer) |
 | [`klipper/creator5/print.cfg`](../../klipper/creator5/print.cfg) | Included by `creator5.cfg`: `PRINT_START`, `PRINT_END`, `CANCEL_PRINT`, pause park, `M600`, runout and clog pause, `LOAD_FILAMENT`/`UNLOAD_FILAMENT`/`PURGE_FILAMENT` and the filament-inserted dialog; `M104`/`M109`/`SET_HEATER_TEMPERATURE` over `KILN_TOOL_TEMP` ([Print start and end](#print-start-and-end)) |
 | [`klipper/common/extras/kiln_tools.py`](../../klipper/common/extras/kiln_tools.py), [`klipper/common/kiln-tools.cfg`](../../klipper/common/kiln-tools.cfg) | Shared with any multi-tool printer: `KILN_TOOL_TEMP`, `KILN_REQUIRE_TOOL`, idle temperatures, the heat-up limit, `M104`/`M109`/`SET_HEATER_TEMPERATURE` ([Hotend temperatures](#hotend-temperatures-kiln_tools)) |
 | [`klipper/common/extras/kiln_print_start.py`](../../klipper/common/extras/kiln_print_start.py) | `[kiln_print_start]`: the print start's cancellable waits, as the AD5X's `ad5x_soak` has them |
@@ -817,7 +817,7 @@ apart ([stepglue.md](stepglue.md) section 2) where a 50 mm/s move steps about ev
 a step time is wrong, not the move. Open, with the stage C early timer
 ([mainboard-firmware.md](mainboard-firmware.md)).
 
-**The docks' area** (`[creator5_dock_zone]`, `creator5_dock_zone.py`): Klipper's axis limits
+**The docks' area** (`[creator5_dock_zone]`: the shared `kiln_dock_zone.py` with this printer's boxes): Klipper's axis limits
 are one box, and the docks (about X 297, Y 56-205) are inside it, so on its own Klipper accepts
 any move to them: a print's, the console's, a screen jog's or a macro's. The module checks every
 toolhead move before it is queued (where `creator5_nozzle_floor` checks Z) and refuses one whose

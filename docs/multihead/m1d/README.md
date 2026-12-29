@@ -6,7 +6,7 @@ Never run on an M1D. DIEHARDave's hardware facts and boards for QEMU are what ma
 | File | What |
 |---|---|
 | `m1d_toolchange.py` | The M1D's moves for the shared change code ([../README.md](../README.md)) |
-| `m1d.cfg` | T1 to T6, added to a T0 config: the second carriage, the changer's motor, the docks, the macros |
+| `m1d.cfg` | T1 to T6, added to a T0 config: the second carriage, the changer's motor, the docks and the guard around them, the macros |
 | `m1d_sovol_boards.py` | Stock Klipper on the host with **Sovol's firmware left on the boards** |
 
 ## Host only: nothing flashed
@@ -25,6 +25,7 @@ boards' own ids:
 | T0, T1, T2, T5; a print with three heads | works |
 | A nozzle that goes missing in a print, `RESUME` | works |
 | `FIRMWARE_RESTART`, homing after it | works |
+| A move into the docks, or `G28 X` with Y not homed | refused, nothing moves |
 | `METHOD=tap` probing | refused: the board can't |
 
 What the host alone puts right: the temperature limits. With the bed's `min_temp` above the room's
