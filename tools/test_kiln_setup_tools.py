@@ -466,5 +466,22 @@ check("no question: ACTION=show is refused, nothing shown",
       "only while a step asks" in str(sent('', 'show', {}, None))
       and not any("prompt_begin" in x for x in lines))
 
+# --- What is kept over a restart -------------------------------------------
+# Klipper reads SAVE_VARIABLE's line with shlex ('#' and ';' are comments),
+# then the value as a Python literal. An apostrophe in a message broke it and
+# shut Klipper down (the simulator, 2026-12-29).
+import ast      # noqa: E402
+import shlex    # noqa: E402
+kept = {'message': "Saving the heaters' values", 'restarting': False,
+        'results': {'a': 'X +0.1; "T0" #1 * 50 % \\ end\nline',
+                    'b': u'\u0413\u043e\u0442\u043e\u0432\u043e, 60 \u00b0C'},
+        'resume': {'step': 'heaters', 'params': {'RESUMED': '1'}}}
+lex = shlex.shlex('VARIABLE=kiln_setup VALUE="%s"'
+                  % (setup.gcode_literal(kept),), posix=True)
+lex.whitespace_split, lex.commenters = True, '#;'
+args = dict(a.split('=', 1) for a in lex)
+check("a message with an apostrophe, ';', '#' or quotes is kept as it is",
+      ast.literal_eval(args['VALUE']) == kept)
+
 print("all passed" if not fails else "%d failed" % fails)
 sys.exit(1 if fails else 0)

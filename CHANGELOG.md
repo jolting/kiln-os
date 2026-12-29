@@ -11,6 +11,8 @@ the issue: it is closed by hand after the release.
 
 ## Unreleased
 
+- **A setup step whose result has an apostrophe no longer stops the printer.** Saving it ended in "Internal error on command: SAVE_VARIABLE" and Klipper shut down.
+
 - Creator 5 (experimental): **All heaters: every hotend and the bed tuned in one run.** The guided calibration tuned only the toolhead in use. `KILN_TUNE_HEATERS` (Calibration, All heaters) does T0 to T3 and the bed one after the other and saves by itself; it is part of the first setup and can be skipped there. Not run on a printer yet.
 
 - **A print start that refuses says why on the screen.** The pop-up said "The PRINT_START macro stopped with this message" without the message.

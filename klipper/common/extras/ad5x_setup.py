@@ -150,6 +150,25 @@ Z_UP_SPEED = 600.
 # Where successive test patches go (offsets from patch_center, mm)
 PATCH_SPOTS = ((0., 0.), (-40., 0.), (40., 0.), (0., -40.), (0., 40.))
 
+def gcode_literal(value):
+    """value (dicts, lists, strings, numbers) as a Python literal that comes
+    through SAVE_VARIABLE VALUE="..." unchanged. In a string everything a
+    G-code line or its quoting could trip over is written as \\xNN: an
+    apostrophe ended the string there, which shut Klipper down, and ';' or
+    '#' starts a comment."""
+    if isinstance(value, dict):
+        return "{%s}" % ", ".join("%s: %s" % (gcode_literal(k),
+                                              gcode_literal(v))
+                                  for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return "[%s]" % ", ".join(gcode_literal(v) for v in value)
+    if isinstance(value, str):
+        return "'%s'" % "".join(
+            c if c.isalnum() or c in " .,:/+-_%()" or ord(c) > 0xff
+            else "\\x%02x" % (ord(c),) for c in value)
+    return repr(value)
+
+
 class SetupAborted(Exception):
     pass
 
@@ -516,9 +535,8 @@ class AD5XSetup:
         # Only when a plugin step restarts Klipper (never on the AD5X)
         if self.resume is not None:
             data['resume'] = dict(self.resume)
-        # The value goes through SAVE_VARIABLE's quoting: no quotes in it
-        text = repr(data).replace('"', "'")
-        script = 'SAVE_VARIABLE VARIABLE=%s VALUE="%s"' % (self.name, text)
+        script = 'SAVE_VARIABLE VARIABLE=%s VALUE="%s"' % (
+            self.name, gcode_literal(data))
         try:
             if self.inline:
                 self.gcode.run_script_from_command(script)
