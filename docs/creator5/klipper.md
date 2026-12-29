@@ -1229,8 +1229,9 @@ variables). After an unload the filament is only out of the tool's drive gears (
 extruder motor is the only filament motor): a console line and a screen dialog tell the owner to
 pull it out of the tube by hand. Without a wiper set up (`NOZZLE_WIPER_SETUP`), a purged strand
 is pulled off by hand.
-Idle, the bed goes down to Z 60 first (`_KILN_FILAMENT` `purge_z`): a strand piled up to the
-nozzle on a printer whose purge spot had been moved over the plate (2026-12-28).
+Where the purge spot has been moved over the plate, the bed goes down to Z 60 first while idle
+(`_KILN_FILAMENT` `purge_z`): a strand piled up to the nozzle there (2026-12-28). At the shipped spot,
+beside the plate over the bucket, it stays at `travel_z`.
 
 **Changing filament, guided.** `KILN_CHANGE_FILAMENT [T=<n>]` (the Filament page's Change; the setup
 step `filament_change` in `creator5_carriage.py`) is the usual way, with the nozzle cold until the

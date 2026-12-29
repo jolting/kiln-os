@@ -253,7 +253,7 @@ class Sim:
             'type': t, 'color': c} for n, (t, c) in enumerate(
                 self.materials)}}
         p['pause_resume'] = {'is_paused': self.paused}
-        p['purge_box'] = {'x': PURGE[0], 'y': PURGE[1]}
+        p['purge_box'] = dict(zip('xy', getattr(self, 'purge', PURGE)))
         p['kiln_travel'] = {'speed': self.travel,
                             'feedrate': self.travel * 60.}
         if getattr(self, 'wiper', None) is not None:
@@ -1323,9 +1323,17 @@ check("LOAD_FILAMENT T=2, idle, unhomed, carriage empty: homed, T2 picked"
       < first(s, 'TRASH_OFFSET')
       and "G1 E60 F300" in lines(s, 'G1')
       and s.targets['extruder2'] == 0. and s.mounted == 2)
-check("LOAD_FILAMENT, idle: the bed well down before the purge spot, room for"
-      " the strand and a hand (Z %s)" % (s.pos['z'],),
-      s.pos['z'] >= 60. and first_line(s, '_KILN_BED_CLEAR Z=60')
+check("LOAD_FILAMENT, idle: the shipped spot is over the bucket, the bed stays"
+      " where it is (Z %s)" % (s.pos['z'],),
+      s.pos['z'] < 60. and first_line(s, '_KILN_BED_CLEAR Z=60') is None)
+s = Sim()
+s.state = 'standby'
+s.purge = (250., 10.)
+err = attempt(s, "LOAD_FILAMENT T=2")
+check("LOAD_FILAMENT, idle, the spot moved over the plate: the bed well down"
+      " first, room for the strand (Z %s, %s)" % (s.pos['z'], err),
+      err is None and s.pos['z'] >= 60.
+      and first_line(s, '_KILN_BED_CLEAR Z=60')
       < first_line(s, 'TRASH_OFFSET'))
 s = Sim()
 s.state = 'standby'
