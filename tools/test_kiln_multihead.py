@@ -803,6 +803,7 @@ check("TOOL_ALIGN_MEASURE T4 needs T4 in use, not only held", ok
 p = Printer()
 p.shift = [(0., 0., 0.), (.31, -.12, .08), (-.2, .15, -.05), (0., .4, .1)]
 p.objects['kiln_multihead_offsets'] = store = mo.load_config(Config(p, {}))
+store._handle_connect()
 p.objects['toolchanger'] = types.SimpleNamespace(
     mounted=lambda: p.on, explain=lambda: "test")
 mod = ta.load_config(Config(p, {
@@ -860,7 +861,7 @@ def floored(variables=None, on=1, homed=True, mesh=None, **options):
         p.objects['bed_mesh'] = types.SimpleNamespace(
             z_mesh=types.SimpleNamespace(calc_z=lambda x, y: mesh))
     p.on, store = on, mo.load_config(Config(p, options))
-    for cb in p.handlers["klippy:connect"]:
+    for cb in p.handlers["klippy:connect"] + p.handlers["klippy:ready"]:
         cb()
     if not homed:
         p.kin.limits[2] = (1., -1.)
@@ -910,7 +911,7 @@ check("... a dip in the plate is followed, no more", go(5., .2) is None
 p, store, go = floored(KNOWN, mesh=.2)
 check("... a high spot isn't taken off", go(5., .4) is None)
 p, store, go = floored(on=3)
-with store.measuring(100., 100., 5.):
+with store.zone_at(100., 100., 5.):
     ok = go(9., -.5) is None and go(9., -.5, at=(120., 100.)) \
         and go(9., -.5, x=10.)
 check("... measuring a nozzle: only near what it touches", ok and go(9., -.5))
