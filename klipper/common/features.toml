@@ -49,11 +49,12 @@ addable = true
 
 ["tool.multi"]
 meaning = "more than one tool"
-params = { count = "int", kind = ["docked_head", "full_tool", "nozzle_swap", "fixed_nozzle", "idex_carriage"], idle_heating = "bool", max_heating = "int" }
+params = { count = "int", kind = ["docked_head", "full_tool", "nozzle_swap", "fixed_nozzle", "idex_carriage"], idle_heating = "bool", max_heating = "int", part_fan = ["shared", "per_carriage", "per_head"] }
 # idle_heating: a tool not in use may heat where it waits (a dock that
 # stops the ooze); max_heating: hotends that may heat up at once, for the
 # supply's current (0 or missing: no limit). Klipper's kiln_tools reads
-# both from device.json (klipper/common/extras/kiln_tools.py).
+# both from device.json (klipper/common/extras/kiln_tools.py). part_fan:
+# whose the part fans are (missing: shared); kiln_multihead_change reads it.
 since = "1.20"
 addable = false
 

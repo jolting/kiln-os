@@ -241,7 +241,8 @@ class Sim:
             p['creator5_toolchange'] = dict(self.tc)
             p['toolchanger'] = {'tool_number': self.mounted,
                                 'status': self.tc_status,
-                                'failure': self.failure}
+                                'failure': self.failure,
+                                'part_fan': self.fan}
         p['fan'] = {'speed': self.fan}
         p['creator5_nozzle_floor'] = {'sources': list(self.sources)}
         for n in range(4):

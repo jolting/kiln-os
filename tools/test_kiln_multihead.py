@@ -9,11 +9,13 @@ grip motor.
 usage: python3 tools/test_kiln_multihead.py
 """
 import importlib
+import json
 import logging
 import math
 import os
 import random
 import sys
+import tempfile
 import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -81,6 +83,9 @@ class GCmd:
 
     def get(self, name, default=None):
         return self.params.get(name, default)
+
+    def get_float(self, name, default=None, minval=None):
+        return float(self.get(name, default))
 
     def get_int(self, name, default=None):
         return int(self.params.get(name, default))
@@ -420,6 +425,8 @@ class Carriages(Printer):
 def machine(layout, fixed=(), kind=Carriages, **options):
     p = kind(layout, fixed)
     p.objects['extruder_stepper changer'] = p
+    for f in ('part_fan_c0', 'part_fan_c1', 'left', 'right'):
+        p.objects['fan_generic ' + f] = p
 
     class Change(mc.MultiheadChange):
         NAME = "test_change"
@@ -655,6 +662,65 @@ for name, options in (
     except Err:
         ok = True
     check("lock: %s: refused at the start" % (name,), ok)
+
+
+# Whose the part fans are: the printer's property (device.toml's tool.multi
+# part_fan), or the config's
+def fans(p):
+    """Every fan's last speed"""
+    last = {}
+    for r in p.ran:
+        if r.startswith("SET_FAN_SPEED"):
+            words = dict(w.split('=') for w in r.split()[1:])
+            last[words['FAN']] = float(words['SPEED'])
+    return last
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    device = os.path.join(tmp, "device.json")
+    with open(device, 'w') as f:
+        json.dump({'feature_params': {'tool.multi': {
+            'part_fan': 'per_carriage'}}}, f)
+    p, mod = machine(M1D, (0,), kind=Locked, device_file=device, **LOCKS)
+check("part_fan from the device description: one per carriage (%s)" % (
+    mod.fans,), mod.fans == ['part_fan_c0'] + ['part_fan_c1'] * 6)
+view = p.objects['toolchanger']
+err = run(p, "M106", S="127.5")
+check("M106: T0's fan, the changer's off (%s)" % (fans(p),), err is None
+      and fans(p) == {'part_fan_c0': .5, 'part_fan_c1': 0.}
+      and view.get_status(0.)['part_fan'] == .5)
+run(p, "SELECT_TOOL", T="3")
+check("T0 to T3: the speed goes along (%s)" % (fans(p),),
+      fans(p) == {'part_fan_c0': 0., 'part_fan_c1': .5})
+run(p, "M107")
+check("M107: off", set(fans(p).values()) == {0.})
+run(p, "M106")
+run(p, "SELECT_TOOL", T="0")
+run(p, "SELECT_TOOL", T="3")
+run(p, "UNSELECT_TOOL")
+check("nothing in use: every fan off, the speed kept (%s)" % (fans(p),),
+      set(fans(p).values()) == {0.}
+      and view.get_status(0.)['part_fan'] == 1.)
+p, mod = machine(M1D, (0,), part_fan='per_carriage',
+                 fans="left, right, right, right, right, right, right")
+run(p, "M106", S="255")
+check("the config names them", fans(p) == {'left': 1., 'right': 0.})
+p, mod = machine(M1D, (0,))
+run(p, "SELECT_TOOL", T="3")
+check("shared, the default: Klipper's own M106, no fan step",
+      'M106' not in p.commands and fans(p) == {}
+      and not any("FAN" in ln and "PART" in ln for ln in mod.last_plan))
+for name, options in (
+        ("an unknown kind", {'part_fan': "some"}),
+        ("two fans, but shared", {
+            'fans': "left, right, right, right, right, right, right"}),
+        ("a fan that isn't there", {'part_fan': "per_head"})):
+    try:
+        machine(M1D, (0,), **options)
+        ok = False
+    except Err:
+        ok = True
+    check("part_fan: %s: refused at the start" % (name,), ok)
 
 for what, layout, fixed in (("a head twice", ((0, 1), (1, 2)), ()),
                             ("one missing", ((0,), (2,)), ()),

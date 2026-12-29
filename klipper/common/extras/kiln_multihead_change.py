@@ -47,6 +47,13 @@
 #                         # holds is the one whose dock is empty. "-": that
 #                         # carriage's heads have grip switches
 #   #extruders: extruder, extruder1, ...
+#   #part_fan:            # shared (one [fan] for every head), per_carriage or
+#                         # per_head. Default: the device description's
+#                         # (tool.multi's part_fan), else shared. The last
+#                         # two: M106 and M107 are here, the print's speed
+#                         # goes to the head in use and the others are off
+#   #fans: ...            # head n's: fan for all; part_fan_c<carriage> or
+#                         # part_fan_t<n>, each a [fan_generic]
 #   #extruder_motor: -, changer   # per carriage (one name: for all): the
 #                         # one motor its heads share, an [extruder...] or
 #                         # an [extruder_stepper]; it follows the head in
@@ -67,6 +74,10 @@
 import contextlib
 import logging
 
+from .kiln_tools import DEVICE_FILE, device_params
+
+PART_FANS = {'shared': "fan", 'per_carriage': "part_fan_c%d",
+             'per_head': "part_fan_t%d"}
 # mm of filament a picked-up head's motion sensor always lets through
 SENSOR_LEFT_MIN = 5.
 # What a head's two switches say (dock: in its dock; grip: seated against
@@ -120,6 +131,8 @@ class ToolchangerView:
                   # (gcode_move.homing_origin): the rest of it is what
                   # somebody adjusted. A screen shows that part
                   'head_z_offset': o.head_z_offset(),
+                  # The print's part fan speed, 0-1, whichever fan it is
+                  'part_fan': o.part_fan(),
                   # The last change's error that ON_FAIL took
                   'failure': o.failure}
         status.update(o.carriage_status())
@@ -139,6 +152,8 @@ class MultiheadChange:
       ('offset', line, z)        the head's G-code offset, z its height
       ('phase', name, n)         what the status shows
       ('sensor_note', n), ('sensor_reset', n)   by sensor_off/sensor_on
+      ('fan', n)                 head n's part fan at the print's speed, the
+                                 others off (by activate_steps)
       ('carriage', c)            carriage c must be the active one (added
                                  after switch_steps)
     """
@@ -201,7 +216,38 @@ class MultiheadChange:
         if motor is not None:
             steps.append(('gcode', "SYNC_EXTRUDER_MOTION EXTRUDER=%s"
                           " MOTION_QUEUE=%s" % (motor, self.extruders[n])))
-        return steps
+        return steps + self.fan_steps(n)
+
+    # The part fans, when the heads don't share one
+    def fan_steps(self, n):
+        return [] if self.part_speed is None else [('fan', n)]
+
+    def part_fan(self):
+        """The print's part fan speed, 0-1"""
+        if self.part_speed is not None:
+            return self.part_speed
+        fan = self.printer.lookup_object('fan', None)
+        return 0. if fan is None else fan.get_status(
+            self.reactor.monotonic()).get('speed', 0.)
+
+    def _set_fans(self, n):
+        """Head n's at the print's speed (-1: none), the others off"""
+        for name in dict.fromkeys(self.fans):
+            speed = self.part_speed if n >= 0 and self.fans[n] == name else 0.
+            self.gcode.run_script_from_command(
+                "SET_FAN_SPEED FAN=%s SPEED=%.4f" % (name, speed))
+
+    cmd_M106_help = "Part fan speed S=0-255, on the head in use"
+
+    def cmd_M106(self, gcmd):
+        self.part_speed = min(gcmd.get_float('S', 255., minval=0.) / 255., 1.)
+        self._set_fans(self.tool_number())
+
+    cmd_M107_help = "Part fan off"
+
+    def cmd_M107(self, gcmd):
+        self.part_speed = 0.
+        self._set_fans(self.tool_number())
 
     def check_setup(self):
         """None, or why no change can run (a missing section)"""
@@ -300,8 +346,21 @@ class MultiheadChange:
         self.extruders = self._names(
             config, 'extruders', ", ".join("extruder%s" % (n or '')
                                            for n in each))
-        self.fans = self._names(config, 'fans', ", ".join(["fan"]
-                                                          * self.tools))
+        kind = device_params(config.get('device_file', DEVICE_FILE)).get(
+            'part_fan', 'shared')
+        kind = config.get('part_fan', kind)
+        if kind not in PART_FANS:
+            raise config.error("%s: part_fan: %s" % (
+                self.NAME, ", ".join(PART_FANS)))
+        self.fans = self._names(config, 'fans', ", ".join(
+            PART_FANS[kind] % (self.carriage_of(n) if kind == 'per_carriage'
+                               else n) if kind != 'shared' else "fan"
+            for n in each))
+        # Set by M106, for the head in use; None: the one [fan] is Klipper's
+        self.part_speed = None if kind == 'shared' else 0.
+        if kind == 'shared' and len(set(self.fans)) > 1:
+            raise config.error("%s: fans: more than one, and part_fan is"
+                               " shared" % (self.NAME,))
         # Per head, at its last drop: how much filament its motion sensor
         # would still have let through without a pulse, and the runout
         # position that was measured against (_note_sensor)
@@ -336,6 +395,9 @@ class MultiheadChange:
                                             self._handle_ready)
         self.register_commands("SELECT_TOOL", "UNSELECT_TOOL",
                                "TOOLCHANGE_INFO")
+        if self.part_speed is not None:
+            # (at once: a printer's macros may rename them)
+            self.register_commands("M106", "M107")
 
     def register_commands(self, *names):
         """cmd_<name> and cmd_<name>_help as G-code commands"""
@@ -410,6 +472,16 @@ class MultiheadChange:
                 raise self.printer.config_error(
                     "%s: extruder_motor: no [%s] or [extruder_stepper %s]"
                     % (self.NAME, name, name))
+        if self.part_speed is not None:
+            if self.printer.lookup_object('fan', None) is not None:
+                raise self.printer.config_error(
+                    "%s: part_fan isn't shared: no [fan] then, each one a"
+                    " [fan_generic]" % (self.NAME,))
+            for name in self.fans:
+                if self.printer.lookup_object('fan_generic ' + name,
+                                              None) is None:
+                    raise self.printer.config_error(
+                        "%s: no [fan_generic %s]" % (self.NAME, name))
         for name in self.extruders:
             if self.printer.lookup_object(name, None) is None:
                 raise self.printer.config_error(
@@ -684,6 +756,8 @@ class MultiheadChange:
         # of the docks), then Z (and the G-code state) with the restore. Z
         # stays where it is when it isn't homed, and at the new tool's
         # floor when that is lower
+        if target < 0:
+            steps += self.fan_steps(-1)
         steps.append(('phase', '', -1))
         if not back:
             steps.append(('gcode', "RESTORE_GCODE_STATE NAME=%s MOVE=0"
@@ -737,6 +811,8 @@ class MultiheadChange:
             return "CHECK T%d %s" % (step[1], step[2])
         if kind == 'carriage':
             return "CHECK carriage %d active" % (step[1],)
+        if kind == 'fan':
+            return "PART FAN %s" % ("off" if step[1] < 0 else "T%d" % step[1],)
         if kind == 'sensor_note':
             return "NOTE SENSOR T%d" % (step[1],)
         if kind == 'sensor_reset':
@@ -852,6 +928,8 @@ class MultiheadChange:
                 if self.active() != step[1]:
                     raise self.gcode.error("carriage %d is active, expected"
                                            " %d" % (self.active(), step[1]))
+            elif kind == 'fan':
+                self._set_fans(step[1])
             elif kind == 'sensor_note':
                 self._note_sensor(step[1])
             elif kind == 'sensor_reset':
@@ -933,7 +1011,7 @@ class MultiheadChange:
             except Exception:
                 logging.exception("%s: heaters off failed", self.NAME)
             raise gcmd.error(self.last_error)
-        self.status, self.phase = 'ready', ''
+        self.status, self.phase, self.failure = 'ready', '', ''
 
     def _tool_param(self, gcmd):
         raw = gcmd.get('T', None)
@@ -1012,7 +1090,8 @@ class MultiheadChange:
                 raise
             # (for a MSG="...": without what ends a parameter or a line)
             self.failure = " ".join(
-                "".join(c for c in str(e) if c not in '"\\#;').split())
+                "".join(c for c in str(e).replace(';', ',')
+                        if c not in '"\\#').split())
             self.gcode.run_script_from_command("%s T=%d" % (on_fail, target))
 
     cmd_UNSELECT_TOOL_help = ("Put the head in use back in its dock (T=<n>:"

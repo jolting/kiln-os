@@ -3,12 +3,13 @@
 Some printers swap whole print heads: the Flashforge Creator 5, the Snapmaker U1. Some have more
 than one carriage: the Sovol M1D has a fixed head and a second carriage that changes. Kiln OS has
 one copy of what they share, and a small module per printer for what they don't. This page is for
-someone adding such a printer. A starting point for the U1 is in this folder.
+someone adding such a printer. Starting points for the U1 and the M1D are in this folder.
 
 **State:** the Creator 5 runs on the shared code. Its plans, messages and measurements were
 compared with the code before the split (random cases on stand-in printers, no difference), and
 its homing and tool changes run in kiln-sim. The shared version has not run on a real Creator 5
-yet. The U1 files have never run on a U1.
+yet. The U1 files have never run on a U1. The M1D's ([`m1d/`](m1d/)) ran on stock Klipper on
+kiln-sim's emulated boards, never on an M1D.
 
 ## The parts
 
@@ -95,6 +96,28 @@ behind.
 A failed change stops where it is and turns the heaters off. Retrying is off until the owner sets
 `change_retries`, and only happens when `retry_steps` returns steps.
 
+## Differences the shared code knows
+
+These are settings of the shared section, not code for a printer to write:
+
+| | Setting | For example |
+|---|---|---|
+| How a held head is seen | `grip_buttons`: a switch per head. Or `lock_buttons`: one per carriage, closed while its lock is | Creator 5, U1: a switch per head. M1D: one lock |
+| Whose the extruder motor is | `extruder_motor`: one name, or one per carriage; `-`: each head its own | Creator 5: `extruder` for all. M1D: `-, changer`. U1: none |
+| Whose the part fans are | `part_fan`, a property of the printer (`device.toml`, `tool.multi`): `shared`, `per_carriage` or `per_head`. `fans` names them | Creator 5: shared. M1D: per carriage |
+
+**With one lock switch**, the head a carriage holds is the one whose dock is empty. When the lock is
+closed and more than one dock is empty, nobody can say which it is: every change is refused until
+the heads are back. A head taken out by hand while the lock is closed on nothing would look held, so
+a printer's steps must leave the lock open when they put a head back.
+
+**With a shared motor**, `[kiln_tools]` puts the pressure advance of the head in use on its motor. A head with
+a motor of its own keeps its own.
+
+**With several part fans**, `M106` and `M107` are the shared code's: the speed belongs to the print, and
+goes along to the head in use. The others are off. There is no `[fan]` then, each is a
+`[fan_generic]`. Macros read the speed as `printer.toolchanger.part_fan`, on every printer.
+
 ## When a change fails in a print
 
 `klipper/common/kiln-multihead.cfg` is the same for every printer: the print pauses instead of
@@ -171,7 +194,7 @@ A printer with several carriages also gives:
 `carriage` (the active one) and `carriages` (the head each holds, -1 none). Measuring works on
 every carriage: each head must be the one in use, and the offsets are all from T0.
 
-No real printer with several carriages has run on this yet.
+No real printer with several carriages has run on this yet. The M1D's module runs in kiln-sim.
 
 ## What a printer's measuring module answers
 
