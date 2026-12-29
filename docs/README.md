@@ -90,6 +90,13 @@ Each printer's hardware and stock behaviour has its own folder.
 - [creator5/bring-up.md](creator5/bring-up.md): testing Kiln's kernel from RAM, safely: how it works and the log of each run.
 - [creator5/klipper.md](creator5/klipper.md): the draft mainline Klipper config and the main board's motor setup module: what is mapped from stock, what is left out and why, open questions, the test order.
 
+### Sovol M1D (`sovolm1d/`)
+
+**A proposal, simulator only.** There is no Kiln OS for the M1D. Don't flash anything from here on a printer.
+
+- [sovolm1d/README.md](sovolm1d/README.md): stock Klipper for its boards and a first T0 config: what runs in the simulator, what is missing, and what has to be known before a real printer.
+- [sovolm1d/hardware.md](sovolm1d/hardware.md): the boards, ids, motors and bed probe, with sources.
+
 ## Internal notes
 
 Lab notes from bring-up and research. They record how things were found
