@@ -414,7 +414,7 @@ class RippleCalibrate:
             got = [(n[-1].upper(),) + verdict(*self.results[n])
                    for n in XY_STEPPERS if n in self.results]
             fine = all(ok for _, _, ok in got)
-            text = ["\n".join("%s motor: %s." % (x, t) for x, t, _ in got)]
+            text = ["%s motor: %s." % (x, t) for x, t, _ in got]
             if not fine:
                 text.append("That is less than usual. Either they were about"
                             " as smooth as they get already, or something"

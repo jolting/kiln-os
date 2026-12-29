@@ -573,7 +573,7 @@ class Creator5Carriage:
             "T%d: X %+.3f Y %+.3f mm" % ((n,) + tuple(
                 got[n][i] - got[0][i] for i in (0, 1)))
             for n in range(1, TOOLS)]
-        if s.ask("The cylinders are measured", ["\n".join(lines),
+        if s.ask("The cylinders are measured", lines + [
                  "Save corrects every tool by that. Below about 0.03 mm there"
                  " is nothing to gain."],
                  [("Save", "save", "primary"),
@@ -960,7 +960,7 @@ class Creator5Carriage:
         if far:
             lines.append("%s changed a lot. That is usually filament on the"
                          " tip: clean it and measure again before you save."
-                         % (" and ".join(far),))
+                         % (", ".join(far),))
         else:
             lines.append("Small differences like these are normal. Save them.")
         save, clean = ("Save", "save"), ("Clean first", "clean")

@@ -1,0 +1,743 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hunter Laux <hunterlaux@gmail.com>
+Date: Tue, 29 Dec 2026 02:00:00 -0700
+Subject: [PATCH] guided runs: their questions in the screen's language
+
+Klipper writes a guided run's questions in English for every interface, with
+the tool numbers and measured values already in the sentence. The page around
+them was translated, so a Russian screen showed two languages.
+
+kiln_run_text() knows those sentences, takes the values out and puts them into
+the translated one: titles, texts, buttons, what the printer is doing and the
+result. The same for Kiln's prompts outside a guided run (which toolhead,
+filament inserted, a tool left on the carriage). A sentence it doesn't know,
+or one without a translation, shows as Klipper wrote it; so does anyone
+else's prompt. The page's text space grows from 640 to 1536 bytes: the Russian
+was cut, on one page in the middle of "keep your hands out". tools/test_kiln_run_texts.py in Kiln OS checks that every
+question is in the table.
+
+Upstream-Status: Inappropriate [Kiln-specific]
+---
+ include/kiln_run_text.h                    |  45 +++
+ include/ui_kiln_run_overlay.h              |   5 +-
+ src/application/gcode_response_routing.cpp |   3 +-
+ src/ui/calibration/kiln_run_text.cpp       | 471 +++++++++++++++++++++++++++++
+ src/ui/calibration/ui_kiln_run_overlay.cpp |  15 +-
+ tests/unit/test_kiln_run_text.cpp          |  77 +++++
+ 6 files changed, 607 insertions(+), 9 deletions(-)
+
+diff --git a/include/kiln_run_text.h b/include/kiln_run_text.h
+new file mode 100644
+index 0000000..3e03ddb
+--- /dev/null
++++ b/include/kiln_run_text.h
+@@ -0,0 +1,45 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <functional>
++#include <string>
++#include <vector>
++
++/**
++ * @file kiln_run_text.h
++ * @brief The questions of Kiln's guided runs in the screen's language
++ *
++ * Klipper writes them in English for every interface (creator5_carriage.py,
++ * creator5_ripple_calibrate.py, kiln_tool_offsets.py, print.cfg), with the
++ * tool numbers and measured values already in the sentence. This knows those
++ * sentences, takes the values out and puts them into the translated one. A
++ * sentence it doesn't know, or one without a translation, stays as Klipper
++ * wrote it.
++ *
++ * @threading lv_tr(): main thread only
++ */
++
++namespace helix {
++struct PromptData;
++}
++
++namespace helix::ui {
++
++/// The sentences known, "{}" for each value: the translations' keys.
++[[nodiscard]] const std::vector<std::string>& kiln_run_texts();
++
++/// @p text (temperatures in the display unit already) through @p lookup, which
++/// gives a key's translation, or the key itself when it has none.
++[[nodiscard]] std::string
++translate_kiln_text(const std::string& text,
++                    const std::function<std::string(const std::string&)>& lookup);
++
++/// @p text as Klipper wrote it: temperatures in the display unit, the sentence
++/// in the screen's language.
++[[nodiscard]] std::string kiln_run_text(const std::string& text);
++
++/// @p data with its title, lines and button labels through kiln_run_text(),
++/// when its buttons are Kiln's; anyone else's prompt comes back unchanged.
++[[nodiscard]] PromptData kiln_prompt_translated(const PromptData& data);
++
++} // namespace helix::ui
+diff --git a/include/ui_kiln_run_overlay.h b/include/ui_kiln_run_overlay.h
+index da0a9d4..ebf3307 100644
+--- a/include/ui_kiln_run_overlay.h
++++ b/include/ui_kiln_run_overlay.h
+@@ -107,8 +107,9 @@ class KilnRunOverlay : public OverlayBase {
+     LvglTimerGuard timer_;
+     helix::AsyncLifetimeGuard lifetime_;
+ 
+-    static constexpr size_t kShortLen = 96;
+-    static constexpr size_t kLongLen = 640;
++    /// Bytes: Cyrillic takes two a letter, and a text cut short can lose its warning
++    static constexpr size_t kShortLen = 192;
++    static constexpr size_t kLongLen = 1536;
+     SubjectManager subjects_;
+     std::deque<std::string> names_;
+     helix::Subject title_;
+diff --git a/src/application/gcode_response_routing.cpp b/src/application/gcode_response_routing.cpp
+index 83303a8..6546e26 100644
+--- a/src/application/gcode_response_routing.cpp
++++ b/src/application/gcode_response_routing.cpp
+@@ -20,6 +20,7 @@
+ #include "gcode_response_lines.h"
+ #include "i_moonraker_api.h"
+ #include "i_moonraker_client.h"
++#include "kiln_run_text.h"
+ #include "lan_client_auth_router.h"
+ #include "macro_manager.h"
+ #include "moonraker_error.h"
+@@ -103,7 +104,7 @@ void GcodeResponseRouting::attach(IMoonrakerClient* client, IMoonrakerAPI* api)
+         spdlog::info("[ActionPrompt] Showing prompt: {}", data.title);
+         lv_obj_t* screen = lv_screen_active();
+         if (m_action_prompt_modal && screen) {
+-            m_action_prompt_modal->show_prompt(screen, data);
++            m_action_prompt_modal->show_prompt(screen, helix::ui::kiln_prompt_translated(data));
+         }
+         // A macro waiting on an answer must not wait behind a dark panel.
+         helix::request_display_wake();
+diff --git a/src/ui/calibration/kiln_run_text.cpp b/src/ui/calibration/kiln_run_text.cpp
+new file mode 100644
+index 0000000..90ed39e
+--- /dev/null
++++ b/src/ui/calibration/kiln_run_text.cpp
+@@ -0,0 +1,471 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#include "kiln_run_text.h"
++
++#include "ui_kiln_run_overlay.h"
++
++#include "action_prompt_manager.h"
++#include "translation_loader.h"
++
++#include <algorithm>
++#include <optional>
++#include <string_view>
++
++namespace helix::ui {
++
++namespace {
++
++// clang-format off
++/// "{}" stands for one value: a number, a tool, a material, or a list of them
++/// ("T0, T2"). tools/test_kiln_run_texts.py in Kiln OS checks that every
++/// question the guided runs ask is here.
++constexpr const char* kTexts[] = {
++    TR_NOOP("Is anything in the way?"),
++    TR_NOOP("The four tools are T0 to T3, T0 nearest the door."),
++    TR_NOOP("Look at the four tools in their docks from the front. Where the carriage takes "
++            "hold of them there must be no strand or blob of filament. The nozzles don't "
++            "have to be clean for this."),
++    TR_NOOP("Pull loose strands off by hand. The hotends are cold; don't push a tool's side "
++            "lever in (it cuts the filament)."),
++    TR_NOOP("Nothing in the way"),
++    TR_NOOP("Something is stuck"),
++    TR_NOOP("Nothing was moved. Take off what is stuck (Clean nozzles heats a tool in your "
++            "hand), then start again"),
++    TR_NOOP("Check the carriage"),
++    TR_NOOP("The motors are off. Move the carriage slowly by hand, left and right, then "
++            "front and back, but keep away from the tools on the right."),
++    TR_NOOP("It should glide without catching. No cable or tube is pinched, nothing is "
++            "loose, and nothing lies on the bed."),
++    TR_NOOP("It moves freely"),
++    TR_NOOP("Something is wrong"),
++    TR_NOOP("Put the carriage right, then start again"),
++    TR_NOOP("Build plate off"),
++    TR_NOOP("Take the build plate off: the thin sheet you print on. Magnets hold it, so lift "
++            "it at one corner. Under it, near the back left, is the alignment bowl, a small "
++            "metal cup. The carriage touches it with its probe pin, then with each nozzle."),
++    TR_NOOP("Nothing else may lie on the bed. Next the printer homes and moves: keep your "
++            "hands out."),
++    TR_NOOP("The plate is off"),
++    TR_NOOP("Homing"),
++    TR_NOOP("Measuring the bowl with the probe pin"),
++    TR_NOOP("The bowl wasn't measured"),
++    TR_NOOP("The carriage was measured"),
++    TR_NOOP("Everything on the frame now reads X {}, Y {} mm from where it did. All four "
++            "docks are corrected by that."),
++    TR_NOOP("Next the empty carriage goes slowly up to each dock and stops short of it, the "
++            "last time at {} mm. Nothing is picked up yet. Watch from the front. If you stop "
++            "it, it ends after the move it is on."),
++    TR_NOOP("Go to the docks"),
++    TR_NOOP("The carriage homes X {} Y {} mm from where it did: more than {} mm. Check that "
++            "it sits right on its mounts and that the belts didn't skip a tooth"),
++    TR_NOOP("The carriage homes {} mm from where the docks expect it: nothing was picked up. "
++            "Run Tool docks (CALIBRATE_TOOLS) first, it corrects them"),
++    TR_NOOP("To T{}'s dock, {} mm short"),
++    TR_NOOP("T{}, {} mm away: do they line up?"),
++    TR_NOOP("The carriage stands {} mm in front of T{}. Look from above and from the front: "
++            "it must point straight at the middle of the tool, not to one side, and touch "
++            "nothing."),
++    TR_NOOP("The carriage stands {} mm in front of T{}. Look from above and from the front: "
++            "it must point straight at the middle of the tool, not to one side."),
++    TR_NOOP("Yes, it lines up"),
++    TR_NOOP("No"),
++    TR_NOOP("T{}'s dock doesn't line up (correction X {} Y {}). Nothing was picked up"),
++    TR_NOOP("Try the tools"),
++    TR_NOOP("Each tool is now picked up and put back once, slowly. Watch the first one "
++            "closely. Nothing heats."),
++    TR_NOOP("Start with T0"),
++    TR_NOOP("T{}: picking it up and putting it back"),
++    TR_NOOP("The docks are done"),
++    TR_NOOP("All four tools were picked up and put back, and the correction is saved."),
++    TR_NOOP("The tools themselves can be checked too: a paper test for each nozzle's height, "
++            "then a small printed test for X and Y (it heats, and needs filament in every "
++            "tool)."),
++    TR_NOOP("Go on with the paper test"),
++    TR_NOOP("Stop here"),
++    TR_NOOP("docks corrected by X {} Y {} mm"),
++    TR_NOOP("T{} is on the carriage"),
++    TR_NOOP("It has to go back in its dock first. The printer moves for that: keep your "
++            "hands out, the build plate on and nothing on it."),
++    TR_NOOP("If the carriage was taken off since T{} was picked up, stop here instead: its "
++            "dock may read shifted."),
++    TR_NOOP("Put T{} back"),
++    TR_NOOP("T{} is still on the carriage"),
++    TR_NOOP("Putting T{} back"),
++    TR_NOOP("The dock positions aren't set (unit.cfg)"),
++    TR_NOOP("{} is on: turn every heater off first"),
++    TR_NOOP("Z can't home with a tool on the carriage: its nozzle sits below the probe pin."),
++    TR_NOOP("Put it back: the bed goes down, X and Y home, T{} goes into its dock, then Z "
++            "homes. Stay at the printer while it moves."),
++    TR_NOOP("Measure the nozzle heights now?"),
++    TR_NOOP("The docks are done. The plate is off already, so the bowl can measure every "
++            "nozzle's height now (about 3 minutes, nothing heats)."),
++    TR_NOOP("Only this needs perfectly clean nozzles: a little filament on a tip gives a "
++            "wrong height. Skipped, the heights can be measured later from the Calibration "
++            "page."),
++    TR_NOOP("They are clean: measure"),
++    TR_NOOP("Clean them first"),
++    TR_NOOP("Skip"),
++    TR_NOOP("Are the nozzles clean?"),
++    TR_NOOP("The four toolheads, T0 to T3, hang in their docks on the right, T0 nearest the "
++            "door. Look at each nozzle, the metal tip underneath: plastic stuck to one gives "
++            "a wrong height."),
++    TR_NOOP("On a new printer they are clean. Cleaning means heating a toolhead in your hand "
++            "and wiping its nozzle: the next pages show how."),
++    TR_NOOP("They are clean"),
++    TR_NOOP("T{}: its height on the bowl"),
++    TR_NOOP("The nozzle heights"),
++    TR_NOOP("T{}: {} mm, was {} ({})"),
++    TR_NOOP("T{}: {} mm"),
++    TR_NOOP("Small differences like these are normal. Save them."),
++    TR_NOOP("{} changed a lot. That is usually filament on the tip: clean it and measure "
++            "again before you save."),
++    TR_NOOP("Save"),
++    TR_NOOP("Repeat"),
++    TR_NOOP("Clean first"),
++    TR_NOOP("Keep old"),
++    TR_NOOP("Look at the tips once more"),
++    TR_NOOP("Look at every nozzle from below. They are cold now: pick off any bead or thread "
++            "on them."),
++    TR_NOOP("The build plate stays off and nothing lies on the bed. Next the printer homes "
++            "and measures again: keep your hands out."),
++    TR_NOOP("Waiting for the nozzles to cool below {}: {}"),
++    TR_NOOP("nozzle heights T0 {}, T1 {}, T2 {}, T3 {}"),
++    TR_NOOP("nozzle heights T0 {}, T1 {}, T2 {}, T3 {}, X/Y saved"),
++    TR_NOOP("T0 {}, T1 {}, T2 {}, T3 {}"),
++    TR_NOOP("T0 {}, T1 {}, T2 {}, T3 {}, X/Y saved"),
++    TR_NOOP("nozzle heights measured, the old heights kept"),
++    TR_NOOP("measured, the old heights kept"),
++    TR_NOOP("Build plate on"),
++    TR_NOOP("Put the build plate back on, flat and in its place."),
++    TR_NOOP("Z homes on it next: the probe pin touches it once."),
++    TR_NOOP("The plate is back on"),
++    TR_NOOP("Homing Z on the plate"),
++    TR_NOOP("Z was homed without the build plate and counts as not homed now: put the plate "
++            "back on, then home again"),
++    TR_NOOP("Go on with X and Y?"),
++    TR_NOOP("The heights are saved. The plate is still off, so the bowl can measure where "
++            "each nozzle sits in X and Y too: every nozzle touches the bowl's rim, cold "
++            "(about 6 minutes)."),
++    TR_NOOP("Only with perfectly clean nozzles, their sides as well."),
++    TR_NOOP("Measure X and Y"),
++    TR_NOOP("Not now"),
++    TR_NOOP("T{}: its X and Y on the bowl"),
++    TR_NOOP("X and Y of the nozzles"),
++    TR_NOOP("Each tool's X and Y from T0:"),
++    TR_NOOP("T{}: X {} Y {}, was X {} Y {}"),
++    TR_NOOP("Where does each nozzle sit in X and Y?"),
++    TR_NOOP("On the bowl: the build plate comes off and every nozzle touches the bowl under "
++            "it, cold (about 6 minutes). The nozzles must be perfectly clean, their sides as "
++            "well."),
++    TR_NOOP("With a small print: every tool prints a little cylinder and the probe pin "
++            "measures them (about 20 minutes). The plate stays on; every tool needs filament "
++            "loaded."),
++    TR_NOOP("On the bowl"),
++    TR_NOOP("With a small print"),
++    TR_NOOP("nothing saved"),
++    TR_NOOP("measured on the bowl, saved"),
++    TR_NOOP("measured with a print, saved"),
++    TR_NOOP("Print four small cylinders"),
++    TR_NOOP("The build plate is on and empty, and every tool has filament loaded. The bed "
++            "and the nozzles heat, each tool prints a cylinder 2 mm tall, then the probe pin "
++            "touches them."),
++    TR_NOOP("Keep your hands out until the results show."),
++    TR_NOOP("Print them"),
++    TR_NOOP("Printing the cylinders"),
++    TR_NOOP("The measurement stopped"),
++    TR_NOOP("The cylinders are still on the plate and the bed is still hot, so they can be "
++            "measured again."),
++    TR_NOOP("Measure again"),
++    TR_NOOP("Give up"),
++    TR_NOOP("The cylinders are measured"),
++    TR_NOOP("How far each tool prints from T0:"),
++    TR_NOOP("T{}: X {} Y {} mm"),
++    TR_NOOP("Save corrects every tool by that. Below about 0.03 mm there is nothing to gain."),
++    TR_NOOP("Keep as it was"),
++    TR_NOOP("T{}: clean its nozzle?"),
++    TR_NOOP("Take T{} off its dock by hand, straight toward you, its cable and tube still "
++            "on. The motors are off: push the carriage aside first if it is in the way. "
++            "Don't push the side lever in, it cuts the filament."),
++    TR_NOOP("You can hold it by its plastic body while it heats. Only the nozzle and the "
++            "metal around it get hot, about {}: they burn, so keep your fingers and the "
++            "cables away from them. The fan can't hurt you, but don't poke anything into it."),
++    TR_NOOP("Have a folded paper towel or a clean cloth ready to wipe it with. A brass brush "
++            "works too."),
++    TR_NOOP("T{} is in my hand: heat it"),
++    TR_NOOP("Skip T{}"),
++    TR_NOOP("Skip the rest"),
++    TR_NOOP("T{} is still in its dock"),
++    TR_NOOP("The switch in the dock says so. Pull T{} straight toward you. Nothing heats "
++            "until it is out."),
++    TR_NOOP("It is out now"),
++    TR_NOOP("T{} in your hand: {} of {}"),
++    TR_NOOP("Wipe T{}'s nozzle now"),
++    TR_NOOP("The nozzle is HOT ({}). Wipe the tip and its sides with the folded paper towel "
++            "or cloth, or a brass brush, until the metal shows clean all around. Keep your "
++            "fingers off it."),
++    TR_NOOP("T{} is clean, heater off"),
++    TR_NOOP("Its heater is off, but the nozzle is still hot. Push T{} straight back onto its "
++            "dock until it sits flush. This page goes on when the dock feels it."),
++    TR_NOOP("T{} is in its dock"),
++    TR_NOOP("T{}'s dock doesn't see it yet"),
++    TR_NOOP("T{} is back in its dock"),
++    TR_NOOP("Its heater is off. Did you get the nozzle clean?"),
++    TR_NOOP("Yes, it is clean"),
++    TR_NOOP("No, heat it again"),
++    TR_NOOP("Take T{} off its dock"),
++    TR_NOOP("Straight toward you. Nothing heats until it is out."),
++    TR_NOOP("no nozzle cleaned"),
++    TR_NOOP("{} cleaned"),
++    TR_NOOP("Which toolhead gets new filament?"),
++    TR_NOOP("The others keep theirs."),
++    TR_NOOP("Pull it straight toward you, its cable and tube still on. The motors are off: "
++            "push the carriage aside first if it is in the way. In the dock the tube bends "
++            "too sharply for new filament."),
++    TR_NOOP("T{} is in my hand"),
++    TR_NOOP("The switch in the dock says so. Pull T{} straight toward you."),
++    TR_NOOP("Take the old filament out"),
++    TR_NOOP("The sensor sees no filament for T{}. A piece may still be in the tube."),
++    TR_NOOP("Press the lever on the toolhead's side all the way in: it cuts the filament."),
++    TR_NOOP("Then hold the lever halfway in, so that the gear lets go, and pull the filament "
++            "out of the tube at the spool side."),
++    TR_NOOP("It is out"),
++    TR_NOOP("There is still filament in T{}'s tube"),
++    TR_NOOP("The sensor still sees it."),
++    TR_NOOP("What goes into T{} now?"),
++    TR_NOOP("It sets the temperature for loading. Another kind, or the color, can be set on "
++            "the Filament page later."),
++    TR_NOOP("Push the new filament in"),
++    TR_NOOP("Cut its end at an angle. Hang the spool up and feed the end into T{}'s tube."),
++    TR_NOOP("Hold the lever halfway in and push the filament until it stops in the toolhead. "
++            "Let go of the lever and tug: the gear must hold it."),
++    TR_NOOP("The gear holds it"),
++    TR_NOOP("T{}'s sensor sees no filament"),
++    TR_NOOP("Is it in T{}'s tube, and not in another one?"),
++    TR_NOOP("Push T{} straight back onto its dock until it sits flush, lever out. This page "
++            "goes on when the dock feels it."),
++    TR_NOOP("Load T{}"),
++    TR_NOOP("The printer homes, picks T{} up and heats it to {}. Then it pushes the new "
++            "filament through the nozzle until the old color is out."),
++    TR_NOOP("Leave the build plate on, with nothing on it, and keep your hands out."),
++    TR_NOOP("Load it"),
++    TR_NOOP("Loading T{}"),
++    TR_NOOP("Does the new filament come out clean?"),
++    TR_NOOP("Look at the end of the strand under the nozzle. It should have only the new "
++            "color."),
++    TR_NOOP("Pull the strand off when it has cooled. The nozzle is still hot: keep your "
++            "fingers off it."),
++    TR_NOOP("Purge more"),
++    TR_NOOP("Nothing came"),
++    TR_NOOP("Purging T{}"),
++    TR_NOOP("T{}: {} loaded"),
++    TR_NOOP("T{}: new filament loaded"),
++    TR_NOOP("Smooth the X and Y motors"),
++    TR_NOOP("The printer moves the empty carriage back and forth at several speeds, listens "
++            "with the toolhead's accelerometer and corrects each motor. About 10 minutes, "
++            "loud at times. Nothing heats."),
++    TR_NOOP("Kiln ships corrections that suit most printers: this is for fine, even lines on "
++            "walls that they don't remove. The build plate stays on, with nothing lying on "
++            "it. Keep your hands out."),
++    TR_NOOP("Start"),
++    TR_NOOP("Skip: keep Kiln's"),
++    TR_NOOP("Measuring and correcting X, then Y"),
++    TR_NOOP("{} motor: {} % less ripple than before."),
++    TR_NOOP("{} motor: only {} % less ripple than before."),
++    TR_NOOP("{} motor: it was smooth already."),
++    TR_NOOP("That is less than usual. Either they were about as smooth as they get already, "
++            "or something disturbed the measurement: a bump, a loose belt, something "
++            "rubbing. Measuring again shows which."),
++    TR_NOOP("The new corrections are in use now. Save keeps them and restarts Klipper; "
++            "without it they are gone at the next restart."),
++    TR_NOOP("The motors are calibrated"),
++    TR_NOOP("The motors changed only a little"),
++    TR_NOOP("Save and restart"),
++    TR_NOOP("Don't keep them"),
++    TR_NOOP("Saving the motor corrections"),
++    TR_NOOP("X and Y calibrated, saved"),
++    TR_NOOP("skipped, the corrections in use stay"),
++    TR_NOOP("not kept"),
++    TR_NOOP("Dock the tool first: the terms are for the bare carriage"),
++    TR_NOOP("How to align the tools"),
++    TR_NOOP("Materials first"),
++    TR_NOOP("{} has no material set. The printed test heats each tool to its material's "
++            "temperature: set the materials in the Filament step first, then run this step "
++            "again."),
++    TR_NOOP("{} have no material set. The printed test heats each tool to its material's "
++            "temperature: set the materials in the Filament step first, then run this step "
++            "again."),
++    TR_NOOP("Or do the paper test now and the printed test later."),
++    TR_NOOP("Stop and set the materials"),
++    TR_NOOP("Paper test only"),
++    TR_NOOP("Set the material of {} first (Filament step), then run Tool offsets again"),
++    TR_NOOP("T{}: nozzle height"),
++    TR_NOOP("The paper test sets how high T{}'s nozzle sits over the bed. The printer picks "
++            "T{} up and lowers its nozzle over the spot where Z homes. Slide a sheet of "
++            "paper under it, lower the nozzle until the paper drags lightly, then accept. "
++            "Nothing heats."),
++    TR_NOOP("Paper test"),
++    TR_NOOP("T{}: paper test"),
++    TR_NOOP("X/Y alignment of the tools"),
++    TR_NOOP("Each tool prints a small cylinder on the bed, then the probe pin measures them "
++            "and saves each tool's X/Y correction against the first. The bed and the nozzles "
++            "heat (at most two hotends heating up at once). Every tool needs filament loaded."),
++    TR_NOOP("Print and measure"),
++    TR_NOOP("X/Y alignment: printing and measuring"),
++    TR_NOOP("nozzle height set: {}"),
++    TR_NOOP("height skipped: {}"),
++    TR_NOOP("X/Y skipped: no material for {}"),
++    TR_NOOP("X/Y aligned"),
++    TR_NOOP("X/Y skipped"),
++    TR_NOOP("nothing done"),
++    TR_NOOP("Which toolhead?"),
++    TR_NOOP("This file does not say which toolhead to print with. Pick the one that holds "
++            "the filament you want."),
++    TR_NOOP("Cancel the print"),
++    TR_NOOP("T{}: filament inserted"),
++    TR_NOOP("Load it into the nozzle and purge, or purge only if it is already loaded. T{} "
++            "is heated at the purge spot. Pull the purged strand off by hand."),
++    TR_NOOP("Load it into the nozzle and purge, or purge only if it is already loaded. T{} "
++            "is heated at the purge spot (picked up first if docked). Pull the purged strand "
++            "off by hand."),
++    TR_NOOP("Purge only"),
++    TR_NOOP("Load and purge"),
++    TR_NOOP("{}: pull the filament out"),
++    TR_NOOP("The filament is out of the tool's drive gears. Pull it out of the tube by hand, "
++            "from the spool side. If it does not come, press the lever on the toolhead's "
++            "side: halfway it frees the filament, all the way it cuts it."),
++    TR_NOOP("TOOL_ALIGN_MEASURE PROBE: the probe pin met something at Z {} over the bowl, "
++            "where the bed should be open: is the build plate still on? Take it off (and "
++            "anything else on the bed), then start again"),
++    TR_NOOP("TOOL_ALIGN_HEIGHT T{}: the touches differ by {} mm (at most {}): filament on "
++            "the tip?"),
++};
++// clang-format on
++
++/// What the start of a Kiln prompt's button command can be.
++constexpr const char* kKilnCommands[] = {"SETUP_WIZARD_STEP", "KILN_PRINT_TOOL",
++                                         "_KILN_FILAMENT_PROMPT", "TOOL_RECOVER"};
++
++/// A value has no space, unless it is a list ("T0, T2").
++bool is_value(std::string_view s) {
++    for (size_t i = s.find(' '); i != std::string_view::npos; i = s.find(' ', i + 1)) {
++        if (i == 0 || s[i - 1] != ',' || i + 1 == s.size()) {
++            return false;
++        }
++    }
++    return !s.empty();
++}
++
++/// The values @p text has where @p pattern has "{}"; nullopt when it is
++/// another sentence.
++std::optional<std::vector<std::string>> values_of(std::string_view text,
++                                                  std::string_view pattern) {
++    std::vector<std::string> values;
++    size_t hole = pattern.find("{}");
++    if (text.substr(0, hole) != pattern.substr(0, hole)) {
++        return std::nullopt;
++    }
++    if (hole == std::string_view::npos) {
++        return values;
++    }
++    text.remove_prefix(hole);
++    while (hole != std::string_view::npos) {
++        pattern.remove_prefix(hole + 2);
++        hole = pattern.find("{}");
++        const std::string_view after = pattern.substr(0, hole);
++        size_t end = std::string_view::npos;
++        if (hole != std::string_view::npos) {
++            end = text.find(after);
++        } else if (text.size() >= after.size() &&
++                   text.substr(text.size() - after.size()) == after) {
++            end = text.size() - after.size();
++        }
++        if (end == std::string_view::npos || !is_value(text.substr(0, end))) {
++            return std::nullopt;
++        }
++        values.emplace_back(text.substr(0, end));
++        text.remove_prefix(end + after.size());
++    }
++    return values;
++}
++
++/// @p pattern with its "{}" filled in turn; empty when their number differs.
++std::string filled(const std::string& pattern, const std::vector<std::string>& values) {
++    std::string out;
++    size_t from = 0;
++    size_t used = 0;
++    for (size_t at = pattern.find("{}"); at != std::string::npos; at = pattern.find("{}", from)) {
++        if (used == values.size()) {
++            return {};
++        }
++        out += pattern.substr(from, at - from) + values[used++];
++        from = at + 2;
++    }
++    return used == values.size() ? out + pattern.substr(from) : std::string();
++}
++
++std::optional<std::string>
++translated(const std::string& text, const std::function<std::string(const std::string&)>& lookup) {
++    for (const auto& pattern : kiln_run_texts()) {
++        if (const auto values = values_of(text, pattern)) {
++            const std::string out = filled(lookup(pattern), *values);
++            return out.empty() ? text : out;
++        }
++    }
++    return std::nullopt;
++}
++
++} // namespace
++
++const std::vector<std::string>& kiln_run_texts() {
++    static const std::vector<std::string> texts(std::begin(kTexts), std::end(kTexts));
++    return texts;
++}
++
++std::string translate_kiln_text(const std::string& text,
++                                const std::function<std::string(const std::string&)>& lookup) {
++    if (auto whole = translated(text, lookup)) {
++        return *whole;
++    }
++    // A result is several of them: "docks corrected by ...; nozzle heights ..."
++    std::string out;
++    for (size_t from = 0; from <= text.size();) {
++        const size_t end = std::min(text.find("; ", from), text.size());
++        const auto part = translated(text.substr(from, end - from), lookup);
++        if (!part) {
++            return text;
++        }
++        out += (from == 0 ? "" : "; ") + *part;
++        from = end + 2;
++    }
++    return out;
++}
++
++std::string kiln_run_text(const std::string& text) {
++    return translate_kiln_text(temperatures_in_display_unit(text), [](const std::string& key) {
++        return std::string(lv_tr(key.c_str()));
++    });
++}
++
++PromptData kiln_prompt_translated(const PromptData& data) {
++    const bool ours =
++        std::any_of(data.buttons.begin(), data.buttons.end(), [](const PromptButton& b) {
++            return std::any_of(std::begin(kKilnCommands), std::end(kKilnCommands),
++                               [&b](const char* c) { return b.gcode.rfind(c, 0) == 0; });
++        });
++    PromptData out = data;
++    if (!ours) {
++        return out;
++    }
++    out.title = kiln_run_text(out.title);
++    for (auto& line : out.text_lines) {
++        line = kiln_run_text(line);
++    }
++    for (auto& button : out.buttons) {
++        // A button without G-code sends its label
++        if (!button.gcode.empty()) {
++            button.label = kiln_run_text(button.label);
++        }
++    }
++    return out;
++}
++
++} // namespace helix::ui
+diff --git a/src/ui/calibration/ui_kiln_run_overlay.cpp b/src/ui/calibration/ui_kiln_run_overlay.cpp
+index 7f764d7..3dd0351 100644
+--- a/src/ui/calibration/ui_kiln_run_overlay.cpp
++++ b/src/ui/calibration/ui_kiln_run_overlay.cpp
+@@ -13,6 +13,7 @@
+ #include "core/static_subject_registry.h"
+ #include "i_moonraker_api.h"
+ #include "i_moonraker_client.h"
++#include "kiln_run_text.h"
+ #include "moonraker_error.h"
+ #include "translation_loader.h"
+ 
+@@ -204,7 +205,7 @@ void KilnRunOverlay::send(const std::string& gcode) {
+             const std::string text = err.localized_message();
+             tok.defer("KilnRunOverlay::refused", [this, gcode, text]() {
+                 if (running_ && !seen_running_) {
+-                    end(lv_tr("Could not start"), text);
++                    end(lv_tr("Could not start"), kiln_run_text(text));
+                 } else if (running_ && !asking_ && gcode != kShowGcode) {
+                     send(kShowGcode);
+                 }
+@@ -264,11 +265,12 @@ void KilnRunOverlay::apply(const KilnRunStatus& status, bool sent_after_close) {
+     if (!live) {
+         if (status.state == "done") {
+             record(status.result);
+-            end(lv_tr("Finished"), status.result.empty() ? status.message : status.result);
++            end(lv_tr("Finished"),
++                kiln_run_text(status.result.empty() ? status.message : status.result));
+         } else if (status.state == "aborted") {
+             end(lv_tr("Stopped"), lv_tr("The heaters are off."));
+         } else {
+-            end(lv_tr("It did not finish"), status.message);
++            end(lv_tr("It did not finish"), kiln_run_text(status.message));
+         }
+         return;
+     }
+@@ -285,7 +287,7 @@ void KilnRunOverlay::apply(const KilnRunStatus& status, bool sent_after_close) {
+     }
+     unasked_polls_ = 0;
+     if (!asking_) {
+-        set_text(heading_, temperatures_in_display_unit(status.message));
++        set_text(heading_, kiln_run_text(status.message));
+         lv_subject_set_int(&percent_, status.percent);
+     }
+ }
+@@ -314,10 +316,11 @@ std::string temperatures_in_display_unit(const std::string& text) {
+     return out.append(rest, text.cend());
+ }
+ 
+-bool KilnRunOverlay::take_prompt(const PromptData& data) {
++bool KilnRunOverlay::take_prompt(const PromptData& prompt) {
+     if (!running_) {
+         return false;
+     }
++    const PromptData data = kiln_prompt_translated(prompt);
+     std::vector<const PromptButton*> answers;
+     for (const auto& b : data.buttons) {
+         if (b.gcode.rfind(kStepCommand, 0) != 0) {
+@@ -338,7 +341,7 @@ bool KilnRunOverlay::take_prompt(const PromptData& data) {
+         text += (text.empty() ? "" : "\n\n") + line;
+     }
+     set_text(heading_, data.title);
+-    set_text(text_, temperatures_in_display_unit(text));
++    set_text(text_, text);
+     for (size_t i = 0; i < answers.size(); ++i) {
+         button_gcode_[i] = answers[i]->gcode;
+         set_text(button_text_[i], answers[i]->label);
+diff --git a/tests/unit/test_kiln_run_text.cpp b/tests/unit/test_kiln_run_text.cpp
+new file mode 100644
+index 0000000..1d7763c
+--- /dev/null
++++ b/tests/unit/test_kiln_run_text.cpp
+@@ -0,0 +1,77 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#include "action_prompt_manager.h"
++#include "kiln_run_text.h"
++
++#include <map>
++#include <set>
++
++#include "../catch_amalgamated.hpp"
++
++using helix::ui::kiln_run_texts;
++using helix::ui::translate_kiln_text;
++
++namespace {
++/// Marks what was translated; keeps every "{}"
++std::string marked(const std::string& key) {
++    return "<" + key + ">";
++}
++
++std::string with(std::string pattern, const std::string& value) {
++    for (size_t at = 0; (at = pattern.find("{}", at)) != std::string::npos; at += value.size()) {
++        pattern.replace(at, 2, value);
++    }
++    return pattern;
++}
++} // namespace
++
++TEST_CASE("every guided run sentence finds itself", "[kiln_run]") {
++    std::set<std::string> seen;
++    for (const auto& key : kiln_run_texts()) {
++        INFO(key);
++        CHECK(seen.insert(key).second);
++        for (const char* value : {"2", "+0.193", "PETG", "T0, T3"}) {
++            CHECK(translate_kiln_text(with(key, value), marked) == "<" + with(key, value) + ">");
++        }
++    }
++}
++
++TEST_CASE("the values go into the translated sentence in order", "[kiln_run]") {
++    const std::map<std::string, std::string> ru = {
++        {"T{}, {} mm away: do they line up?", "T{}, до неё {} мм: стоят ровно?"},
++        {"T{} in your hand: {} of {}", "T{} у вас в руке: {} из {}"},
++        {"{} cleaned", "очищено: {}"},
++        {"docks corrected by X {} Y {} mm", "доки исправлены на X {} Y {} мм"},
++        {"nozzle heights T0 {}, T1 {}, T2 {}, T3 {}, X/Y saved",
++         "высота сопел T0 {}, T1 {}, T2 {}, T3 {}, X/Y сохранены"},
++        {"Load it", "Загрузить {}"}, // a broken translation
++    };
++    const auto lookup = [&ru](const std::string& key) {
++        const auto it = ru.find(key);
++        return it == ru.end() ? key : it->second;
++    };
++    CHECK(translate_kiln_text("T2, 38 mm away: do they line up?", lookup) ==
++          "T2, до неё 38 мм: стоят ровно?");
++    CHECK(translate_kiln_text("T0 in your hand: 32 of 250°C", lookup) ==
++          "T0 у вас в руке: 32 из 250°C");
++    CHECK(translate_kiln_text("T0, T2 cleaned", lookup) == "очищено: T0, T2");
++    CHECK(translate_kiln_text("docks corrected by X +0.19 Y +0.05 mm; nozzle heights T0 2.978, "
++                              "T1 3.123, T2 3.156, T3 3.004, X/Y saved",
++                              lookup) ==
++          "доки исправлены на X +0.19 Y +0.05 мм; высота сопел T0 2.978, T1 3.123, T2 3.156, "
++          "T3 3.004, X/Y сохранены");
++    // Not translated, not known, or translated wrongly: as Klipper wrote it
++    CHECK(translate_kiln_text("Go to the docks", lookup) == "Go to the docks");
++    CHECK(translate_kiln_text("Move out of range: 1 2 3", lookup) == "Move out of range: 1 2 3");
++    CHECK(translate_kiln_text("Load it", lookup) == "Load it");
++    CHECK(translate_kiln_text("", lookup).empty());
++}
++
++TEST_CASE("only Kiln's own prompts are translated", "[kiln_run]") {
++    helix::PromptData data;
++    data.title = "Start";
++    data.buttons.push_back({"240 C", "MY_MACRO", "", "", false, -1});
++    CHECK(helix::ui::kiln_prompt_translated(data).buttons[0].label == "240 C");
++    data.buttons[0].gcode = "SETUP_WIZARD_STEP ACTION=answer ANSWER=ok";
++    CHECK(helix::ui::kiln_prompt_translated(data).buttons[0].label != "240 C");
++}
