@@ -11,6 +11,8 @@ the issue: it is closed by hand after the release.
 
 ## Unreleased
 
+- **A print start that refuses says why on the screen.** The pop-up said "The PRINT_START macro stopped with this message" without the message.
+
 - Creator 5 (experimental): **the guided runs speak the screen's language.** Their questions, buttons and results were in English on a Russian screen, with only the page around them translated. The Creator 5's other pages that had no Russian yet (bed height, Z offset, purge location, changing filament) have it too. The Russian texts are a draft: corrections are welcome.
 
 - Creator 5 (experimental): **a hot tool is wiped before it goes back to the print.** With a pad set up beside the purge spot, a tool preheated in its dock wipes there after the pick-up, without a purge, so what it oozed doesn't end up as specks in another color. `_KILN_TOOL_CHANGE`'s `wipe_hot` 0 turns it off. The OrcaSlicer profile now counts 20 s per tool change instead of 45: the estimate for a small four-color print was 16 minutes, and it took 10.

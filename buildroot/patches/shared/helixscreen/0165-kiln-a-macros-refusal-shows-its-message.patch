@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hunter Laux <hunterlaux@gmail.com>
+Date: Tue, 29 Dec 2026 03:30:00 -0700
+Subject: [PATCH] errors: a macro's refusal shows its message
+
+A macro that stops on purpose (action_raise_error) has its own message as the
+error's title. A toast shows only the explanation, so a refused print start said
+"The PRINT_START macro stopped with this message. Do what the message asks" and
+not the message. The toast shows the message itself now; dialogs and every
+other error are as before.
+
+Upstream-Status: Inappropriate [Kiln-specific]
+---
+ include/gcode_error_router.h                 |  8 ++++++
+ src/application/gcode_error_router.cpp       | 18 ++++++++++--
+ tests/unit/test_kiln_macro_refusal_toast.cpp | 42 ++++++++++++++++++++++++++++
+ 3 files changed, 66 insertions(+), 2 deletions(-)
+
+diff --git a/include/gcode_error_router.h b/include/gcode_error_router.h
+index 18c1860..e711a2d 100644
+--- a/include/gcode_error_router.h
++++ b/include/gcode_error_router.h
+@@ -139,6 +139,14 @@ class GcodeErrorRouter {
+     /// Modals always get the full text.
+     static std::string truncate_for_toast(std::string text);
+ 
++    /// Whether @p e's title is the message a macro stopped with, in the macro's
++    /// own words (error_wording GC-6), and its detail only points at it.
++    static bool title_is_the_message(const ErrorEvent& e);
++
++    /// What a toast says for @p e. It shows no title, so where the title is the
++    /// message, that is the text.
++    static std::string toast_text(const ErrorEvent& e);
++
+   private:
+     /// Test-only access to the private presentation glue (`process_line`).
+     /// Kept private + friend (L065/L088) so production callers cannot bypass
+diff --git a/src/application/gcode_error_router.cpp b/src/application/gcode_error_router.cpp
+index 092781b..3f7d205 100644
+--- a/src/application/gcode_error_router.cpp
++++ b/src/application/gcode_error_router.cpp
+@@ -40,6 +40,7 @@
+ 
+ #include <algorithm>
+ #include <string>
++#include <string_view>
+ #include <vector>
+ 
+ namespace helix {
+@@ -280,6 +281,18 @@ std::string GcodeErrorRouter::truncate_for_toast(std::string text) {
+     return text;
+ }
+ 
++bool GcodeErrorRouter::title_is_the_message(const ErrorEvent& e) {
++    static constexpr std::string_view kRaise = "CommandError: ";
++    const std::string& raw = e.raw_detail;
++    return !e.title.empty() && raw.size() >= e.title.size() + kRaise.size() &&
++           raw.compare(raw.size() - e.title.size(), e.title.size(), e.title) == 0 &&
++           raw.compare(raw.size() - e.title.size() - kRaise.size(), kRaise.size(), kRaise) == 0;
++}
++
++std::string GcodeErrorRouter::toast_text(const ErrorEvent& e) {
++    return truncate_for_toast(title_is_the_message(e) ? e.title : e.detail);
++}
++
+ // Cross-source dedup lookup, kept in ONE normalization on both sides.
+ //
+ // MoonrakerRequestTracker::route_response() records the RAW Klipper-supplied
+@@ -519,7 +532,7 @@ void GcodeErrorRouter::present_deferred(const ErrorEvent& e, PresentAs how) {
+     // wording replaces the console prose. Plain toasts always take this path
+     // for the RPC window; on a fault-code firmware uncoded console lines take
+     // it whatever their severity.
+-    auto* dctx = new DeferredCtx{this, e, how, truncate_for_toast(e.detail)};
++    auto* dctx = new DeferredCtx{this, e, how, toast_text(e)};
+     auto* dt = lv_timer_create(
+         [](lv_timer_t* timer) {
+             auto* c = static_cast<DeferredCtx*>(lv_timer_get_user_data(timer));
+@@ -574,7 +587,8 @@ void GcodeErrorRouter::show_deferred(const ErrorEvent& e, PresentAs how,
+             break;
+         }
+         // A classifier that named the fault leads with that name.
+-        ui_notification_error(e.title.empty() ? lv_tr("Klipper Error") : e.title.c_str(),
++        ui_notification_error(e.title.empty() || title_is_the_message(e) ? lv_tr("Klipper Error")
++                                                                        : e.title.c_str(),
+                               short_form.c_str(), /*modal=*/false);
+         break;
+     case PresentAs::NONE:
+diff --git a/tests/unit/test_kiln_macro_refusal_toast.cpp b/tests/unit/test_kiln_macro_refusal_toast.cpp
+new file mode 100644
+index 0000000..c83524f
+--- /dev/null
++++ b/tests/unit/test_kiln_macro_refusal_toast.cpp
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++// Kiln OS: a macro that refuses (action_raise_error) says why. The toast showed
++// "The PRINT_START macro stopped with this message" without the message.
++
++#include "error_classify.h"
++#include "gcode_error_router.h"
++
++#include "../catch_amalgamated.hpp"
++
++using helix::GcodeErrorRouter;
++
++namespace {
++helix::ErrorEvent event_of(const std::string& line) {
++    const auto e = helix::error_classify::classify(line, helix::ClassifyContext{});
++    REQUIRE(e.has_value());
++    return *e;
++}
++} // namespace
++
++TEST_CASE("a macro's refusal is the toast's text", "[error][kiln_refusal]") {
++    const std::string why = "PRINT_START: tool change is off: the toolheads were not checked with "
++                            "these docks yet: Calibration, Tool docks on the screen";
++    const auto e = event_of("!! Error evaluating 'gcode_macro PRINT_START:gcode': "
++                            "gcode.CommandError: " +
++                            why);
++    CHECK(GcodeErrorRouter::title_is_the_message(e));
++    CHECK(GcodeErrorRouter::toast_text(e) == why);
++}
++
++TEST_CASE("other errors keep their explanation in the toast", "[error][kiln_refusal]") {
++    for (const char* line :
++         {"!! Must home X and Y axes first",
++          "!! Error evaluating 'gcode_macro PRINT_START:gcode': jinja2.exceptions.UndefinedError: "
++          "'dict object' has no attribute 'BED_TEMP'",
++          "!! SELECT_TOOL T=1 refused: tool change is off"}) {
++        INFO(line);
++        const auto e = event_of(line);
++        CHECK_FALSE(GcodeErrorRouter::title_is_the_message(e));
++        CHECK(GcodeErrorRouter::toast_text(e) == GcodeErrorRouter::truncate_for_toast(e.detail));
++    }
++}
