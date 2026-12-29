@@ -500,7 +500,7 @@ extras.__path__ = [os.path.join(ROOT, "klipper", d, "extras")
 sys.modules["extras"] = extras
 tc = importlib.import_module("extras.creator5_toolchange")
 import purge_box as pb  # noqa: E402
-import kiln_nozzle_wipe as nw  # noqa: E402
+nw = importlib.import_module("extras.kiln_nozzle_wipe")
 
 
 class KT:
