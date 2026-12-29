@@ -3,14 +3,14 @@
 # Build stock Klipper for the Sovol M1D's boards (docs/sovolm1d/README.md):
 # the same Klipper version as the image's (buildroot/package/klipper), no
 # patches. It only makes files. There is no tool here to flash them, and no
-# known way back to Sovol's firmware yet: don't put them on a printer.
+# tested way back to Sovol's firmware yet: don't put them on a printer.
 #
 # usage: tools/build_m1d_mcu.sh [klipper repository]
 #   default: firmware/builds/klipper-mainline, cloned when missing
 # Output: firmware/builds/sovolm1d/<version>/
 #   usbcan.bin     the USB-to-CAN board (STM32F407)
 #   mainboard.bin  the motion board (STM32F407)
-#   canboard.bin   the five others (STM32F103): T0's toolhead, the nozzle
+#   canboard.bin   the five others (built for the STM32F103): T0's toolhead, the nozzle
 #                  changer's, the nozzle heaters, the feeder, the chamber
 #   *.dict, SHA256SUMS
 set -euo pipefail
@@ -34,8 +34,8 @@ mkdir "$WORK/k" "$WORK/new"
 git -C "$KLIPPER" archive "$REV" | tar x -C "$WORK/k"
 echo "$VERSION-kiln" > "$WORK/k/klippy/.version"
 
-# Sovol's boot loader keeps the start of the flash: 8 KiB on the STM32F103s,
-# 32 KiB on the STM32F407s (how Sovol's own Klipper is linked)
+# The boot loader (CanBoot) keeps the first 32 KiB of the flash, on every
+# board (read from a real M1D: docs/sovolm1d/hardware.md)
 build() {       # BOARD APPLICATION_ADDRESS RAM_END
     local c=$WORK/$1.config out=$WORK/out-$1/ sp
     cp "$REPO/klipper/mcu-configs/sovolm1d-$1.mainline.config" "$c"
@@ -52,7 +52,7 @@ build() {       # BOARD APPLICATION_ADDRESS RAM_END
 }
 build usbcan 0x8008000 0x20020000
 build mainboard 0x8008000 0x20020000
-build canboard 0x8002000 0x20005000
+build canboard 0x8008000 0x20005000
 
 DEST=$REPO/firmware/builds/sovolm1d/$VERSION
 rm -rf "$DEST"
