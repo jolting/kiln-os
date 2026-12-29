@@ -216,10 +216,10 @@ index 43507a2..838eb25 100644
      /// Re-asks the mesh-include status whenever the plr feature publishes a
      /// non-Absent state, so the rows cannot sit on a stale or missing answer
 diff --git a/src/application/web_setup_settings.cpp b/src/application/web_setup_settings.cpp
-index d935bf8..b1f1c74 100644
+index 1fee905..a583b13 100644
 --- a/src/application/web_setup_settings.cpp
 +++ b/src/application/web_setup_settings.cpp
-@@ -405,6 +405,9 @@ const std::vector<ExcludedRow> kExcluded = {
+@@ -403,6 +403,9 @@ const std::vector<ExcludedRow> kExcluded = {
      {"row_kiln_webui", kKilnScreen},
      {"row_kiln_webui_plugin", kKilnScreen},
      {"row_kiln_host", kKilnScreen},
