@@ -175,7 +175,7 @@ check("as many values in the Russian as in the English%s" % (
     "".join("\n     " + w for w in wrong),), not wrong)
 # These were in the screen's catalog before
 ELSEWHERE = {"Homing", "No", "Skip", "Save", "Repeat", "Not now",
-             "Measure again", "Load T{}", "Start"}
+             "Measure again", "Load T{}", "Start", "Abort"}
 wrong = [k for k in known if k not in russian and k not in ELSEWHERE
          and re.search("[a-z]{2}", k)]     # "T0 {}, T1 {}" needs none
 check("every sentence of the table has a Russian text%s" % (

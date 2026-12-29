@@ -15,13 +15,13 @@ Upstream-Status: Inappropriate [Kiln-specific]
  include/ui_calibration_hub_overlay.h              | 10 +++---
  include/ui_kiln_run_overlay.h                     |  5 ++-
  src/printer/calibration_catalog.cpp               |  3 ++
- src/ui/calibration/kiln_run_text.cpp              | 12 +++++++
+ src/ui/calibration/kiln_run_text.cpp              | 13 ++++++++
  src/ui/calibration/ui_calibration_hub_overlay.cpp |  9 +++--
  src/ui/calibration/ui_kiln_run_overlay.cpp        | 40 ++++++++++++++++++++---
  src/ui/wizard/ui_wizard_calibration.cpp           |  4 +--
  tests/unit/test_calibration_catalog.cpp           |  3 +-
  ui_xml/calibration_hub_overlay.xml                |  3 ++
- 9 files changed, 73 insertions(+), 16 deletions(-)
+ 9 files changed, 74 insertions(+), 16 deletions(-)
 
 diff --git a/include/ui_calibration_hub_overlay.h b/include/ui_calibration_hub_overlay.h
 index 3e3b438..83b81fb 100644
@@ -78,10 +78,10 @@ index b09d769..abf44ec 100644
              s.tunes_bed = s.bed == BedTuning::Required;
          }
 diff --git a/src/ui/calibration/kiln_run_text.cpp b/src/ui/calibration/kiln_run_text.cpp
-index 90ed39e..8bb09f5 100644
+index 90ed39e..2ae2fb8 100644
 --- a/src/ui/calibration/kiln_run_text.cpp
 +++ b/src/ui/calibration/kiln_run_text.cpp
-@@ -337,6 +337,18 @@ constexpr const char* kTexts[] = {
+@@ -337,6 +337,19 @@ constexpr const char* kTexts[] = {
              "anything else on the bed), then start again"),
      TR_NOOP("TOOL_ALIGN_HEIGHT T{}: the touches differ by {} mm (at most {}): filament on "
              "the tip?"),
@@ -97,6 +97,7 @@ index 90ed39e..8bb09f5 100644
 +    TR_NOOP("Tuning the bed at {}"),
 +    TR_NOOP("Saving the heaters' values"),
 +    TR_NOOP("T0 to T3 and the bed tuned, saved"),
++    TR_NOOP("Abort"),
  };
  // clang-format on
  
