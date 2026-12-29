@@ -119,6 +119,9 @@ class Printer:
         self.connected = on >= 0
         self.moves, self.ran, self.said, self.steppers = [], [], [], 0
         self.commands, self.handlers, self.vars = {}, {}, {}
+        self.kin = types.SimpleNamespace(
+            get_steppers=lambda: [1, 2, 3], check_move=lambda move: None,
+            limits=[(0., 300.), (0., 300.), (-5., 300.)])
         self.hit, self.shift, self.used = [], [(0., 0., 0.)] * 4, []
         self.objects = {'gcode': self, 'toolhead': self, 'gcode_move': self,
                         'homing': self, 'pins': self, 'save_variables':
@@ -189,7 +192,7 @@ class Printer:
         return 0.
 
     def get_kinematics(self):
-        return types.SimpleNamespace(get_steppers=lambda: [1, 2, 3])
+        return self.kin
 
     def wait_moves(self):
         pass
@@ -427,6 +430,10 @@ def machine(layout, fixed=(), kind=Carriages, **options):
     p.objects['extruder_stepper changer'] = p
     for f in ('part_fan_c0', 'part_fan_c1', 'left', 'right'):
         p.objects['fan_generic ' + f] = p
+    tools = sum(len(c) for c in layout)
+    p.vars.update(('tool_offset_t%d' % n, [0., 0., 0.]) for n in range(tools))
+    p.objects['kiln_multihead_offsets'] = mo.load_config(
+        Config(p, {'tools': tools}))
 
     class Change(mc.MultiheadChange):
         NAME = "test_change"
@@ -832,6 +839,86 @@ try:
 except Err:
     ok = True
 check("X alone needs a height first", ok)
+
+# --- The floor: no nozzle below where it meets the bed
+class Move:
+    def __init__(self, *z, x=0., at=(100., 100.)):
+        self.start_pos = [at[0], at[1], z[0], 0.]
+        self.end_pos = [at[0] + x, at[1], z[1], 0.]
+        self.axes_d = [x, 0., z[1] - z[0], 0.]
+
+    def move_error(self, msg):
+        return Err(msg)
+
+
+def floored(variables=None, on=1, homed=True, mesh=None, **options):
+    p = Printer()
+    p.vars.update(variables or {})
+    p.objects['toolchanger'] = types.SimpleNamespace(
+        mounted=lambda: p.on, explain=lambda: "test")
+    if mesh is not None:
+        p.objects['bed_mesh'] = types.SimpleNamespace(
+            z_mesh=types.SimpleNamespace(calc_z=lambda x, y: mesh))
+    p.on, store = on, mo.load_config(Config(p, options))
+    for cb in p.handlers["klippy:connect"]:
+        cb()
+    if not homed:
+        p.kin.limits[2] = (1., -1.)
+
+    def go(*z, **kw):
+        try:
+            p.kin.check_move(Move(*z, **kw))
+        except Err as e:
+            return str(e)
+        return None
+    return p, store, go
+
+
+KNOWN = {'tool_offset_t1': [0., 0., .4], 'tool_offset_t2': [0., 0., -.1]}
+p, store, go = floored(KNOWN)
+check("floor: down to a head's own height, no lower",
+      go(5., .4) is None and "floor 0.400" in (go(5., .3) or "")
+      and go(5., 0.) and go(5., -2.))
+check("... and no travel below it, but up again",
+      go(.1, .1, x=10.) and go(.1, .3, x=10.) and go(.1, .3) is None)
+p.on = 2
+check("... a head that hangs higher goes lower", go(5., -.1) is None
+      and go(5., -.15))
+p.on = 3
+check("... one never measured doesn't get near the bed (%s)" % (go(9., 1.),),
+      "isn't known" in (go(9., 1.) or "") and go(9., 5.) is None)
+p.on = 0
+check("... the head Z homes with: 0", go(5., 0.) is None and go(5., -.1))
+p.handlers["homing:homing_move_begin"][0](None)
+check("... its own homing and probing may go lower", go(5., -5.) is None)
+p.on = 1
+check("... another head's may not", go(5., -5.))
+p.handlers["homing:homing_move_end"][0](None)
+p.on = 0
+check("... and it is over with the move", go(5., -5.))
+p.on = -2
+check("... nobody knows which head is on: the highest", go(9., 1.))
+p.on = -1
+check("... no head on: Klipper's limits only", go(9., -3.) is None)
+p, store, go = floored(KNOWN, homed=False)
+check("... Z not homed: nothing to go by", go(5., -5.) is None)
+p, store, go = floored(KNOWN, on=0, reference=-1)
+check("... Z homes with a probe: T0 must be measured too", go(9., 0.))
+p, store, go = floored(KNOWN, mesh=-.2)
+check("... a dip in the plate is followed, no more", go(5., .2) is None
+      and go(5., .15))
+p, store, go = floored(KNOWN, mesh=.2)
+check("... a high spot isn't taken off", go(5., .4) is None)
+p, store, go = floored(on=3)
+with store.measuring(100., 100., 5.):
+    ok = go(9., -.5) is None and go(9., -.5, at=(120., 100.)) \
+        and go(9., -.5, x=10.)
+check("... measuring a nozzle: only near what it touches", ok and go(9., -.5))
+p, mod = changer()
+del p.objects['kiln_multihead_offsets']
+err = run(p, "SELECT_TOOL", T="1")
+check("no floor at all: no change (%s)" % (err,), err and "kiln_multihead"
+      "_offsets" in err)
 
 print("%d failed" % (fails,) if fails else "all passed")
 sys.exit(1 if fails else 0)

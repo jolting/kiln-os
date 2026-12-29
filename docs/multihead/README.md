@@ -17,7 +17,7 @@ kiln-sim's emulated boards, never on an M1D.
 |---|---|
 | [`kiln_multihead_change.py`](../../klipper/common/extras/kiln_multihead_change.py) | Changing heads: `SELECT_TOOL`, `UNSELECT_TOOL`, the checks before anything moves, the plan, dry runs, the switches checked on the way, the stop on a failure, retries, the head's offset, its motion sensor, and the `toolchanger` and `tool T<n>` objects the screens read |
 | [`kiln_multihead_align.py`](../../klipper/common/extras/kiln_multihead_align.py) | Measuring where each nozzle is: touch down, touch around a circle, fit it, check it, work out the offsets from T0, save them (`TOOL_ALIGN_*`) |
-| [`kiln_multihead_offsets.py`](../../klipper/common/extras/kiln_multihead_offsets.py) | Keeps each head's X, Y, Z (`tool_offset_t<n>` in `[save_variables]`) |
+| [`kiln_multihead_offsets.py`](../../klipper/common/extras/kiln_multihead_offsets.py) | Keeps each head's X, Y, Z (`tool_offset_t<n>` in `[save_variables]`), and the floor: no move brings a nozzle below where it meets the bed |
 | [`kiln_dock_zone.py`](../../klipper/common/extras/kiln_dock_zone.py) | Keeps every other move out of the docks: a slicer's, a jog's, a macro's |
 | [`kiln_tools.py`](../../klipper/common/extras/kiln_tools.py) | Heating several hotends (`KILN_TOOL_TEMP`, idle temperatures, the limit on heating at once). It asks the change module which head is on |
 | [`test_kiln_multihead.py`](../../tools/test_kiln_multihead.py) | The shared code on a simulated U1-like machine, and on machines with one to four carriages |
@@ -70,6 +70,11 @@ What a printer brings:
 If the shared code gets in the way, change the shared code. `tools/test_creator5_toolchange.py`,
 `tools/test_creator5_tool_align.py` and `tools/test_kiln_multihead.py` say whether the other
 printer still does the same.
+
+## Checking a printer
+
+[checklist.md](checklist.md) lists what every printer with several heads must do and which of it is
+tested where. How a printer does it (a bowl or a camera, a bowl or a switch) is in its description.
 
 ## What a printer's change module answers
 

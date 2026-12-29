@@ -1,0 +1,15 @@
+# How the Sovol M1D does what printers with several heads do, in the words of
+# klipper/common/features.toml: what its device.toml would say under
+# "tool.multi" (docs/devices.md). Not a whole profile: there is no Kiln OS for
+# the M1D. kiln-sim's shared tests read it (docs/multihead/checklist.md).
+#
+# Sources: DIEHARDave's config for the simulator and their notes on their own
+# printer (kiln-sim, issue #17), and Sovol's published Klipper.
+
+[features]
+# T0 fixed on one carriage, the other one takes T1 to T6 from docks.
+# xy_alignment: a camera behind the bed looks at each nozzle's tip. The
+# programs that find the nozzle in its picture aren't in Sovol's source.
+# nozzle_height: each nozzle presses one switch behind the bed.
+# hotend_power_switch: none that we know of.
+"tool.multi" = { present = true, count = 7, kind = "nozzle_swap", part_fan = "per_carriage", xy_alignment = "camera", nozzle_height = "nozzle_switch", hotend_power_switch = false }

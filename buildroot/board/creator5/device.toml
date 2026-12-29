@@ -330,7 +330,7 @@ notes = "310 x 260 x 270 mm. Four tools in docks, picked up by the carriage; one
 # four hotends share the 24 V supply (150 W); more than two heating up at
 # full power can brown it out (OpenCreator's finding). Klipper's kiln_tools
 # reads both (device.json feature_params)
-"tool.multi" = { present = true, count = 4, kind = "docked_head", idle_heating = true, max_heating = 2 }
+"tool.multi" = { present = true, count = 4, kind = "docked_head", idle_heating = true, max_heating = 2, part_fan = "shared", xy_alignment = "alignment_bowl", nozzle_height = "alignment_bowl", hotend_power_switch = true }
 # the bed probe is a contact pin on the toolhead, not an eddy probe
 # (Jolting's tests on his Creator 5 Pro, device support spec draft 5)
 "probe.bed" = true

@@ -257,6 +257,9 @@ class MultiheadChange:
         if self.DOCK_ZONE is not None and self.dock_zone() is None:
             return ("no [%s]: other moves can't be kept out of the docks"
                     % (self.DOCK_ZONE,))
+        if self.tool_floor(0) is None:
+            return ("no [kiln_multihead_offsets]: nothing keeps a head's"
+                    " nozzle off the bed")
         return None
 
     def check_docks(self):
@@ -282,8 +285,10 @@ class MultiheadChange:
         return None
 
     def tool_floor(self, n):
-        """The lowest Z head n may be at, or None"""
-        return None
+        """The lowest Z head n may be at (where its nozzle meets the bed),
+        or None: nothing keeps it off the bed, no head is changed then"""
+        store = self.printer.lookup_object('kiln_multihead_offsets', None)
+        return None if store is None else store.floor_for(n)
 
     def tool_offset(self, n):
         """Head n's (x, y, z) G-code offset, or None: not measured"""

@@ -210,6 +210,10 @@ class MultiheadAlign:
     def zone(self, cx, cy, radius):
         """A context in which the head may go lower than usual within
         radius of cx, cy"""
+        measuring = getattr(self.printer.lookup_object(self.STORE, None),
+                            'measuring', None)
+        if measuring is not None:
+            return measuring(cx, cy, radius)
         return contextlib.nullcontext()
 
     def before_touches(self, gcmd, toolhead, target, cx, cy):

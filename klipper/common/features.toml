@@ -49,12 +49,16 @@ addable = true
 
 ["tool.multi"]
 meaning = "more than one tool"
-params = { count = "int", kind = ["docked_head", "full_tool", "nozzle_swap", "fixed_nozzle", "idex_carriage"], idle_heating = "bool", max_heating = "int", part_fan = ["shared", "per_carriage", "per_head"] }
+params = { count = "int", kind = ["docked_head", "full_tool", "nozzle_swap", "fixed_nozzle", "idex_carriage"], idle_heating = "bool", max_heating = "int", part_fan = ["shared", "per_carriage", "per_head"], xy_alignment = ["alignment_bowl", "camera"], nozzle_height = ["alignment_bowl", "nozzle_switch"], hotend_power_switch = "bool" }
 # idle_heating: a tool not in use may heat where it waits (a dock that
 # stops the ooze); max_heating: hotends that may heat up at once, for the
 # supply's current (0 or missing: no limit). Klipper's kiln_tools reads
 # both from device.json (klipper/common/extras/kiln_tools.py). part_fan:
 # whose the part fans are (missing: shared); kiln_multihead_change reads it.
+# How each nozzle's place is measured (docs/multihead/checklist.md; missing:
+# nobody has written it down): xy_alignment, its X/Y, and nozzle_height, its
+# height. hotend_power_switch: the software can cut the supply of all
+# hotends, which stops one whose own switch is stuck on (missing: no).
 since = "1.20"
 addable = false
 
