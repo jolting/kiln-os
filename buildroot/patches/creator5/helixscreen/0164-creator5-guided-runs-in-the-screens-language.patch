@@ -119,7 +119,7 @@ new file mode 100644
 index 0000000..90ed39e
 --- /dev/null
 +++ b/src/ui/calibration/kiln_run_text.cpp
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,473 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "kiln_run_text.h"
 +
@@ -250,6 +250,7 @@ index 0000000..90ed39e
 +    TR_NOOP("The build plate stays off and nothing lies on the bed. Next the printer homes "
 +            "and measures again: keep your hands out."),
 +    TR_NOOP("Waiting for the nozzles to cool below {}: {}"),
++    TR_NOOP("T{}'s nozzle is hot. Leave it in its dock until it is below {}: {}"),
 +    TR_NOOP("nozzle heights T0 {}, T1 {}, T2 {}, T3 {}"),
 +    TR_NOOP("nozzle heights T0 {}, T1 {}, T2 {}, T3 {}, X/Y saved"),
 +    TR_NOOP("T0 {}, T1 {}, T2 {}, T3 {}"),
@@ -334,7 +335,8 @@ index 0000000..90ed39e
 +    TR_NOOP("Yes, it is clean"),
 +    TR_NOOP("No, heat it again"),
 +    TR_NOOP("Take T{} off its dock"),
-+    TR_NOOP("Straight toward you. Nothing heats until it is out."),
++    TR_NOOP("Straight toward you. The nozzle may still be hot: keep your fingers off it. "
++            "Nothing heats until it is out."),
 +    TR_NOOP("no nozzle cleaned"),
 +    TR_NOOP("{} cleaned"),
 +    TR_NOOP("Which toolhead gets new filament?"),

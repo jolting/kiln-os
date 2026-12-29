@@ -21,7 +21,7 @@ diff --git a/translations/en.yml b/translations/en.yml
 index 2fd9bf4..36984ac 100644
 --- a/translations/en.yml
 +++ b/translations/en.yml
-@@ -7989,3 +7989,281 @@ translations:
+@@ -7989,3 +7989,282 @@ translations:
    "Plastic stuck to a nozzle comes off only while it is hot. Clean the nozzles, here and on the Filament page, heats one after the other so you can wipe it. For a clog inside, use Cold Pull.": "Plastic stuck to a nozzle comes off only while it is hot. Clean the nozzles, here and on the Filament page, heats one after the other so you can wipe it. For a clog inside, use Cold Pull."
    "Heats each nozzle in turn so you can wipe it": "Heats each nozzle in turn so you can wipe it"
    "Clean the nozzles": "Clean the nozzles"
@@ -99,6 +99,7 @@ index 2fd9bf4..36984ac 100644
 +  "Look at every nozzle from below. They are cold now: pick off any bead or thread on them.": "Look at every nozzle from below. They are cold now: pick off any bead or thread on them."
 +  "The build plate stays off and nothing lies on the bed. Next the printer homes and measures again: keep your hands out.": "The build plate stays off and nothing lies on the bed. Next the printer homes and measures again: keep your hands out."
 +  "Waiting for the nozzles to cool below {}: {}": "Waiting for the nozzles to cool below {}: {}"
++  "T{}'s nozzle is hot. Leave it in its dock until it is below {}: {}": "T{}'s nozzle is hot. Leave it in its dock until it is below {}: {}"
 +  "nozzle heights T0 {}, T1 {}, T2 {}, T3 {}": "nozzle heights T0 {}, T1 {}, T2 {}, T3 {}"
 +  "nozzle heights T0 {}, T1 {}, T2 {}, T3 {}, X/Y saved": "nozzle heights T0 {}, T1 {}, T2 {}, T3 {}, X/Y saved"
 +  "T0 {}, T1 {}, T2 {}, T3 {}": "T0 {}, T1 {}, T2 {}, T3 {}"
@@ -162,7 +163,7 @@ index 2fd9bf4..36984ac 100644
 +  "Yes, it is clean": "Yes, it is clean"
 +  "No, heat it again": "No, heat it again"
 +  "Take T{} off its dock": "Take T{} off its dock"
-+  "Straight toward you. Nothing heats until it is out.": "Straight toward you. Nothing heats until it is out."
++  "Straight toward you. The nozzle may still be hot: keep your fingers off it. Nothing heats until it is out.": "Straight toward you. The nozzle may still be hot: keep your fingers off it. Nothing heats until it is out."
 +  "no nozzle cleaned": "no nozzle cleaned"
 +  "{} cleaned": "{} cleaned"
 +  "Which toolhead gets new filament?": "Which toolhead gets new filament?"
@@ -316,7 +317,7 @@ index 302c65c..5f0e94a 100644
    "Motor ripple": "Пульсации моторов"
    "For fine, even lines on walls": "От мелких ровных линий на стенках"
    "Changing to the chosen nozzle...": "Установка выбранного сопла..."
-@@ -8037,3 +8037,281 @@ translations:
+@@ -8037,3 +8037,282 @@ translations:
    "Plastic stuck to a nozzle comes off only while it is hot. Clean the nozzles, here and on the Filament page, heats one after the other so you can wipe it. For a clog inside, use Cold Pull.": "Прилипший пластик снимается с сопла, только пока оно горячее. «Очистить сопла», здесь и на странице филамента, нагревает их по очереди, чтобы вы их протёрли. Если засор внутри, используйте «Холодная протяжка»."
    "Heats each nozzle in turn so you can wipe it": "Нагревает сопла по очереди, чтобы их протереть"
    "Clean the nozzles": "Очистить сопла"
@@ -394,6 +395,7 @@ index 302c65c..5f0e94a 100644
 +  "Look at every nozzle from below. They are cold now: pick off any bead or thread on them.": "Посмотрите на каждое сопло снизу. Они уже холодные: снимите капли и нити, если они есть."
 +  "The build plate stays off and nothing lies on the bed. Next the printer homes and measures again: keep your hands out.": "Печатная пластина остаётся снятой, на столе ничего не лежит. Сейчас принтер выполнит парковку и снова проведёт измерение: держите руки вне принтера."
 +  "Waiting for the nozzles to cool below {}: {}": "Ожидание остывания сопел ниже {}: сейчас {}"
++  "T{}'s nozzle is hot. Leave it in its dock until it is below {}: {}": "Сопло T{} горячее. Оставьте головку в доке, пока оно не остынет ниже {}: сейчас {}"
 +  "nozzle heights T0 {}, T1 {}, T2 {}, T3 {}": "высота сопел T0 {}, T1 {}, T2 {}, T3 {}"
 +  "nozzle heights T0 {}, T1 {}, T2 {}, T3 {}, X/Y saved": "высота сопел T0 {}, T1 {}, T2 {}, T3 {}, X/Y сохранены"
 +  "T0 {}, T1 {}, T2 {}, T3 {}": "T0 {}, T1 {}, T2 {}, T3 {}"
@@ -457,7 +459,7 @@ index 302c65c..5f0e94a 100644
 +  "Yes, it is clean": "Да, чисто"
 +  "No, heat it again": "Нагреть снова"
 +  "Take T{} off its dock": "Снимите T{} с дока"
-+  "Straight toward you. Nothing heats until it is out.": "Прямо на себя. Пока она в доке, ничего не нагревается."
++  "Straight toward you. The nozzle may still be hot: keep your fingers off it. Nothing heats until it is out.": "Прямо на себя. Сопло может быть ещё горячим: не касайтесь его. Пока головка в доке, ничего не нагревается."
 +  "no nozzle cleaned": "ни одно сопло не очищено"
 +  "{} cleaned": "очищено: {}"
 +  "Which toolhead gets new filament?": "В какую головку загрузить новый филамент?"
