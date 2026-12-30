@@ -4,7 +4,7 @@
 The Klipper side writes its questions in English (creator5_carriage.py,
 creator5_ripple_calibrate.py, kiln_tool_offsets.py, print.cfg, setup.cfg); the
 screen looks each one up in a table (kiln_run_text.cpp, HelixScreen patches
-creator5/0164 and later) with "{}" for its values. A question changed here and not there
+shared/helixscreen/2164 and later) with "{}" for its values. A question changed here and not there
 would show in English on a Russian screen. Checks also that every sentence of
 the table has a Russian text with as many values.
 
@@ -93,7 +93,7 @@ def patches(folder):
 def table():
     """The added sentences of kiln_run_text.cpp in every patch"""
     code = ""
-    for part in re.split(r"^diff --git ", patches("creator5"), flags=re.M):
+    for part in re.split(r"^diff --git ", patches("shared"), flags=re.M):
         if part.startswith("a/src/ui/calibration/kiln_run_text.cpp"):
             code += "\n".join(line[1:] for line in part.splitlines()
                               if line.startswith("+") and line[1:2] != "+")
@@ -183,7 +183,7 @@ check("every sentence of the table has a Russian text%s" % (
 
 # A question has up to three texts; Cyrillic takes two bytes a letter. Cut short,
 # a page can lose the warning at its end
-room = int(re.findall(r"^\+.*kLongLen = (\d+);", patches("creator5"),
+room = int(re.findall(r"^\+.*kLongLen = (\d+);", patches("shared"),
                       re.M)[-1])
 longest = sorted((len(russian[k].encode()) + 2 for k in known
                   if k in russian), reverse=True)[:3]

@@ -23,10 +23,11 @@ for `LW` `https://github.com/Hrybmo/lesswaste/blob/3d42421a6ed020baaa7563c94a56a
 
 ## Our patches
 
-`buildroot/patches/shared/helixscreen/` and `buildroot/patches/ad5x/helixscreen/` on
-HelixScreen v1.2.0-beta.1 (the shared folder first; `buildroot/patches/README.md`): 109
-patches for the AD5X, `0001` to `0126`, and two in `buildroot/patches/creator5/helixscreen/`
-for the Creator 5 only, `0119` and `0120` (`0122` to `0124` are not used on this line: the
+`buildroot/patches/shared/helixscreen/` (one series for every printer since the patches
+`1xxx`, which were `ad5x/helixscreen/0xxx`, and `2xxx`, which were `creator5/helixscreen/0xxx`,
+moved there; the numbers below are the old ones) on
+HelixScreen v1.2.0-beta.1 (`buildroot/patches/README.md`): 109
+patches for the AD5X, `0001` to `0126`, and the Creator 5's `2*`, `0119` and `0120` first (`0122` to `0124` are not used on this line: the
 Creator 5 build branch has them; the AD5X's other missing numbers were dropped because upstream
 has them, or with the move to 1.2: 0061, the Z offset arrows, whose buttons
 1.2 names for what moves (0114 makes them follow the nozzle by default
@@ -689,7 +690,7 @@ root password". The screen's side: patch
 `0103-kiln-root-password-reset.patch` (`include/ui_settings_kiln_rootpw.h`,
 `src/ui/ui_settings_kiln_rootpw.cpp`, the System page's XML and
 `ui_settings_system.cpp`). It does two things. Both are Kiln OS builds only
-(`HELIX_KILN_AD5X`; other builds show nothing and their factory reset is
+(`HELIX_KILN`; other builds show nothing and their factory reset is
 upstream's).
 
 ### The request (the same for both)
@@ -939,7 +940,7 @@ agent points nginx at the other interface), as the Kiln rows around it
 do; Connection is about how this screen reaches printers. Behind
 Settings > Advanced settings (patch 0107's binding on its container).
 
-- **Shown** only on the AD5X build (`HELIX_KILN_AD5X`), when
+- **Shown** only on a printer with an IFS (`filament.ifs` in its description), when
   `machine.kiln_os.info` lists the `webui` feature (an older Kiln OS:
   hidden, nothing else asked) and `machine.kiln_os.get_webui` answered
   with at least one known interface. Both are asked in the discovery
@@ -1277,12 +1278,12 @@ within 60 s at the latest (at once when it takes the link down). Test:
 asks nmcli only when due": the read rule, the percent, the agreement
 between a read and the kernel's view).
 
-## No Moonraker connection step in the setup wizard (implemented: HelixScreen patch 0119, Creator 5 only)
+## No Moonraker connection step in the setup wizard (implemented: HelixScreen patch 0119, now 2119)
 
-0119 is in `buildroot/patches/creator5/helixscreen/`: the AD5X's wizard is
-as before (owner, 2026-12-08). Kiln OS's Moonraker is always the printer's
-own (127.0.0.1:7125; S70helixscreen passes `--moonraker`), so on the
-Creator 5's build the wizard never shows "Printer Setup: Connection" (the
+It was the Creator 5's only until every printer got the same HelixScreen
+program; the AD5X's wizard is the same now. Kiln OS's Moonraker is always the printer's
+own (127.0.0.1:7125; S70helixscreen passes `--moonraker`), so
+the wizard never shows "Printer Setup: Connection" (the
 host and port form). Upstream skipped it only when the client was already
 connected as Next was tapped; a printer whose Moonraker starts slowly (a
 Creator 5 running from a USB stick, over 10 s) showed the form after a
@@ -1295,25 +1296,26 @@ limit) or after 90 s it goes on without the printer. Tests:
 `tests/unit/test_wizard_step_logic.cpp` ("Kiln: ...", and the registry's
 Connection step skipped with `HELIX_KILN`).
 
-## AD5X features on another printer (implemented: HelixScreen patch 0120, Creator 5 only, and kiln_os)
+## AD5X features on another printer (implemented: HelixScreen patch 0120, now 2120, and kiln_os)
 
-0120 is in `buildroot/patches/creator5/helixscreen/` (owner, 2026-12-08):
-on the AD5X both rows show as before, without waiting for kiln_os. Some
+Every printer asks kiln_os (the AD5X's own build didn't): on the AD5X the two
+rows of 0120 are hidden only until Moonraker has answered, which both actions
+need anyway. Some
 shared patches are screens for what only the AD5X has. On another
 printer's image (the Creator 5) each stays hidden unless Kiln reports the
 feature at run time, and the AD5X sees what it saw before:
 
 | Feature | Shown when | On the AD5X | Elsewhere |
 |---|---|---|---|
-| Boot into recovery (0055) | always on the AD5X; on the Creator 5 `machine.kiln_os.info` lists `boot_recovery` (0120) | shown, as before | not listed: hidden, and `POST /machine/kiln_os/boot_recovery` answers 409 `not_available` |
-| Return to Flashforge firmware (0072) | always on the AD5X; on the Creator 5 the info lists `return_stock` (0120: its own subject, `kiln_return_stock_available`) | shown, as before | not listed: hidden, 409 `not_available` |
+| Boot into recovery (0055) | `machine.kiln_os.info` lists `boot_recovery` (0120) | shown, as before | not listed: hidden, and `POST /machine/kiln_os/boot_recovery` answers 409 `not_available` |
+| Return to Flashforge firmware (0072) | the info lists `return_stock` (0120: its own subject, `kiln_return_stock_available`) | shown, as before | not listed: hidden, 409 `not_available` |
 | Extended memory (0074) | `GET /machine/kiln_os/memory`'s `available` | as before (512 MiB) | false whatever the RAM: no row, no notice, no announcement |
 | Nozzle-hit guard (0098, 0099) | Klipper has `ad5x_weight` (the AD5X's weighing board, `klipper/ad5x/ad5x.cfg`), which the nozzle-guard plugin needs | as before | no such object: no rows |
 | Hold to recalibrate touch (0089-0091) | always | as before | as on the AD5X (below) |
 
 kiln_os tells the printer by `/etc/kiln/device.json` (os-release's
 `VERSION_CODENAME` on images without it; `docs/devices.md`); `docs/api.md`,
-"Feature names". On the Creator 5 the rows of 0120 ask in the discovery sequence and when Settings > System
+"Feature names". The rows of 0120 ask in the discovery sequence and when Settings > System
 opens, and stay hidden until kiln_os answers. `ad5x-touch-units` changes
 nothing off the AD5X either.
 
@@ -1328,7 +1330,7 @@ Cancel and reverts by itself. The parts made for the resistive panel
 On the Creator 5's Goodix a calibration comes out near identity
 (`docs/creator5/bring-up.md`, run 9), and a wrong one (the AD5X's fit
 applied there) is what the hold gets out of. The AD5X's touch units
-(0071, 0093) are `HELIX_KILN_AD5X` only.
+(0071, 0093) are shown only on a printer with an IFS.
 
 ## The HelixPrint plugin on Kiln OS (implemented: HelixScreen patches 0139, 0140 and 0141)
 

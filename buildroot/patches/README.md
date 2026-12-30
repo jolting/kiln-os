@@ -6,7 +6,7 @@ is split into folders:
 | Folder | What | Applied |
 |---|---|---|
 | `shared/` | Changes every printer gets: Kiln's own features, X2600 support, fixes | first, in every build |
-| `ad5x/` | Changes only the Flashforge AD5X has: its IFS, its setup wizard, its boot loader, its device tree | after `shared/`, in the AD5X build |
+| `ad5x/` | Changes only the Flashforge AD5X has: its boot loader, its device tree (no Buildroot package at the moment) | after `shared/`, in the AD5X build |
 | `creator5/` | Changes only the Flashforge Creator 5 and 5 Pro have | after `shared/`, in the Creator 5 build |
 
 Here (`buildroot/patches/<folder>/<package>/`) for the Buildroot packages:
@@ -22,11 +22,17 @@ Creator 5's boards). U-Boot isn't split yet (below).
 ## Rules
 
 - **Shared means it builds and works without any printer's folder.** A
-  shared patch never needs code from `ad5x/` or `creator5/`. The shared
-  folder alone is built for a check: for HelixScreen the builder's
-  `helixscreen-shared` step (`tools/test_helixscreen.sh --shared-only`)
-  applies `shared/` alone to the pinned source, builds it and runs its unit
-  tests.
+  shared patch never needs code from `ad5x/` or `creator5/`.
+- **HelixScreen is one series and one program for every printer**, all in
+  `shared/helixscreen/`. `0xxx` are the patches that were always shared,
+  `1xxx` were the AD5X's folder and `2xxx` the Creator 5's (the last three
+  digits are the number each was written under, which docs and commits use);
+  `3000` takes the per-printer builds out, and new patches go on from there.
+  What only some printers have, the program asks at run time: Klipper (an
+  object, a macro), or the printer's description (`helix::kiln::has()`,
+  `param()` in `kiln_device.h`, from `/etc/kiln/device.json`; the names are
+  `klipper/common/features.toml`'s, which `tools/test_screen_features.py`
+  checks). No `#ifdef` for a printer.
 - **A change that is part shared, part one printer's is two patches** with the
   same number: `NNNN-name.patch` in `shared/` and `NNNN-name-ad5x-part.patch`
   in `ad5x/` (the part that needs the AD5X's code). Each says where the other

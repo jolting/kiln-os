@@ -1,0 +1,2643 @@
+Kiln OS: one program for every printer
+
+Until here HelixScreen was built once for the AD5X (HELIX_KILN_AD5X) and
+once for the Creator 5 (HELIX_KILN_CREATOR5). Now one program serves both,
+and asks at run time what the printer has:
+
+- Klipper, where the question was already asked there (Kiln's tool change
+  as a tool changer, nozzle alignment, the guided runs): the #if around it
+  is only gone.
+- The printer's description, /etc/kiln/device.json, which Kiln OS makes from
+  its device.toml: helix::kiln::has(), param() and device_id()
+  (kiln_device.h). The IFS's words, firmware row and tour go by
+  "filament.ifs", the manual Z calibration by "tool.multi"'s
+  "nozzle_height"; device_id() is for what no feature stands for (the
+  AD5X's touch units, its display's page flip, its old settings).
+
+A page that is another one on some printers is in ui_xml/variants/<what the
+printer has>/ under its own name (the AD5X's printer tile and checklist in
+variants/ifs). Without a description, HelixScreen is as upstream's.
+
+No printer is to have an #ifdef again: tools/test_screen_features.py
+(Kiln OS) checks it, and that the names asked for exist.
+
+Also: a nozzle temperature with decimals is shown in Fahrenheit too in the
+guided runs.
+
+diff --git a/include/ams_error.h b/include/ams_error.h
+index a9b535e..3084da8 100644
+--- a/include/ams_error.h
++++ b/include/ams_error.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include "display_numbering.h"
++#include "kiln_device.h"
+ #include "notice.h"
+ 
+ // config.cpp and config_storage_file.cpp parse this header in the splash
+@@ -104,7 +105,7 @@ inline const char* ams_result_to_string(AmsResult result) {
+     case AmsResult::NOT_INITIALIZED:
+         return lv_tr("Not Initialized");
+     case AmsResult::NO_AMS_DETECTED:
+-        return lv_tr("No AMS Detected");
++        return kiln::has("filament.ifs") ? lv_tr("IFS not detected") : lv_tr("No AMS Detected");
+     case AmsResult::WRONG_STATE:
+         return lv_tr("Wrong State");
+     case AmsResult::BUSY:
+diff --git a/include/config_migrations.h b/include/config_migrations.h
+index 5c124ac..301566f 100644
+--- a/include/config_migrations.h
++++ b/include/config_migrations.h
+@@ -48,7 +48,7 @@ bool kiln_rename_ad5x_head_sensor(json& printer);
+ /// Kiln OS: kiln_rename_ad5x_head_sensor() for every AD5X printer in a settings
+ /// document (by its preset or saved type). Not a versioned migration: it runs at
+ /// every load, so a name that comes back (an old backup, a zMod-era file) goes
+-/// again. Called only on HELIX_KILN_AD5X builds. @return true if anything changed
++/// again. Called only on Kiln OS's AD5X. @return true if anything changed
+ bool kiln_migrate_ad5x_head_sensor(json& config);
+ 
+ } // namespace helix::config::detail
+diff --git a/include/first_run_tour.h b/include/first_run_tour.h
+index 66d58a6..a52e96d 100644
+--- a/include/first_run_tour.h
++++ b/include/first_run_tour.h
+@@ -16,11 +16,13 @@ namespace helix::tour {
+ class TourOverlay; // fwd-declare (defined in tour_overlay.h)
+ 
+ /// Current tour version. Bump when tour content materially changes.
+-#if defined(HELIX_KILN_AD5X)
+-constexpr int kTourVersion = kKilnTourVersion; // Kiln's tour (tour_steps_kiln.cpp)
+-#else
+ constexpr int kTourVersion = 2;
+-#endif
++
++/// The version of the tour this printer shows: Kiln's own (tour_steps_kiln.cpp)
++/// has a count of its own.
++inline int tour_version() {
++    return kiln_tour() ? kKilnTourVersion : kTourVersion;
++}
+ 
+ /// Singleton used by runtime methods (start, advance, skip); gate helpers below are static.
+ class FirstRunTour {
+diff --git a/include/kiln_device.h b/include/kiln_device.h
+new file mode 100644
+index 0000000..514d13d
+--- /dev/null
++++ b/include/kiln_device.h
+@@ -0,0 +1,53 @@
++// Copyright (C) 2026 356C LLC
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include <optional>
++#include <string>
++
++namespace helix::kiln {
++
++/**
++ * @brief What the printer says it is and has: Kiln OS's /etc/kiln/device.json
++ *
++ * One program serves every printer. A page that only some of them need asks
++ * here, or asks Klipper (an object, a macro), never which image it was built
++ * for. Kiln OS makes the file from the printer's device.toml; the names are
++ * klipper/common/features.toml's (docs/devices.md there).
++ *
++ * Read once, at the first question. No file, or one that can't be read: not
++ * Kiln OS, or an image without it: nothing is there, and pages stay as
++ * HelixScreen has them. A name this program doesn't know is never asked for;
++ * one the file doesn't have reads as "not there".
++ */
++
++/// The printer's id ("ad5x", "creator5"), empty with no file. Ask has() first:
++/// this is for what no feature stands for
++const std::string& device_id();
++
++/// The feature is there. One that is only found at start ("runtime") is not
++/// counted: Moonraker's kiln_os knows those
++bool has(const std::string& feature);
++
++/// A feature's parameter as text ("alignment_bowl", "4", "true"), empty
++/// without it
++std::string param(const std::string& feature, const std::string& name);
++
++/// For tests: the file's text in its place, std::nullopt for the real one
++void set_device_json_for_test(const std::optional<std::string>& json);
++
++/**
++ * @brief The file a page or component is made from on this printer
++ *
++ * A page some printers have in a version of their own: ui_xml/variants/<what the
++ * printer has>/<name>.xml takes the place of the common one, under its name
++ * @p filename and the answer are relative to ui_xml/.
++ */
++std::string xml_file_for_printer(const std::string& filename);
++
++/// @p filename (relative to ui_xml/) is the one this printer's page is made
++/// from, not another printer's of the same name
++bool xml_file_is_printers(const std::string& filename);
++
++} // namespace helix::kiln
+diff --git a/include/printer_detector.h b/include/printer_detector.h
+index 7b7fd35..b5936a2 100644
+--- a/include/printer_detector.h
++++ b/include/printer_detector.h
+@@ -241,7 +241,6 @@ class PrinterDetector {
+      */
+     static std::string get_preset_for_name(const std::string& printer_name);
+ 
+-#if defined(HELIX_KILN_CREATOR5)
+     /**
+      * @brief Kiln OS's Creator 5 image: the saved type follows kiln-model
+      *
+@@ -254,7 +253,6 @@ class PrinterDetector {
+      * @return true when the saved type was changed
+      */
+     static bool kiln_creator5_type_follows_model(helix::Config* config);
+-#endif
+ 
+     /// True when @p candidate is @p base or a firmware variant of it that
+     /// apply_preset_with_variants() can pick (`<base>_zmod`, `<base>_opencreator`).
+diff --git a/include/settings_manager.h b/include/settings_manager.h
+index ddc647c..210b7cc 100644
+--- a/include/settings_manager.h
++++ b/include/settings_manager.h
+@@ -1207,6 +1207,9 @@ class SettingsManager {
+     // Subject manager for RAII cleanup
+     SubjectManager subjects_;
+ 
++    /// Defaults that depend on what the printer is (kiln_device.h).
++    void show_printer_defaults();
++
+     enum class Key : uint8_t {
+         ZMovementStyle,
+         EnclosureStyle,
+diff --git a/include/touch_calibration_wrapper.h b/include/touch_calibration_wrapper.h
+index c125549..616eddc 100644
+--- a/include/touch_calibration_wrapper.h
++++ b/include/touch_calibration_wrapper.h
+@@ -187,7 +187,7 @@ void save_touch_range(const TouchRangeSettings& range);
+ const char* kiln_touch_units(const std::string& kernel_release);
+ 
+ /// Kiln OS: whether save_touch_range() writes /input/ad5x_touch_units (the
+-/// running kernel's kiln_touch_units()). True on HELIX_KILN_AD5X builds; tests
++/// running kernel's kiln_touch_units()). True on Kiln OS's AD5X; tests
+ /// override it (nullopt: the build's answer).
+ bool kiln_touch_units_tagged();
+ void set_kiln_touch_units_tagged_for_test(std::optional<bool> on);
+diff --git a/include/tour_steps.h b/include/tour_steps.h
+index bc5b74f..3477616 100644
+--- a/include/tour_steps.h
++++ b/include/tour_steps.h
+@@ -62,9 +62,12 @@ std::vector<TourStep> build_tour_steps(bool has_ams, int seen_version = 0);
+ /// someone who finished or skipped upstream's tour sees Kiln's once.
+ inline constexpr int kKilnTourVersion = 3;
+ 
++/// Whether this printer shows Kiln's own tour: it is written for a printer with
++/// an IFS (the AD5X).
++bool kiln_tour();
++
+ /// Kiln OS (AD5X): the tour of Kiln's screens (tour_steps_kiln.cpp);
+-/// build_tour_steps() returns it on HELIX_KILN_AD5X builds. Declared on every
+-/// build so tests can call it.
++/// build_tour_steps() returns it where kiln_tour().
+ /// Kiln OS: @p advanced false (Settings > Advanced settings off) leaves out the
+ /// step that points at Touch & Input, which is hidden then.
+ std::vector<TourStep> build_kiln_tour_steps(bool has_ams, int seen_version = 0,
+diff --git a/include/ui_calibration_hub_overlay.h b/include/ui_calibration_hub_overlay.h
+index 83b81fb..67c9613 100644
+--- a/include/ui_calibration_hub_overlay.h
++++ b/include/ui_calibration_hub_overlay.h
+@@ -77,14 +77,12 @@ class CalibrationHubOverlay : public OverlayBase {
+     char status_bufs_[calibration::kStepCount][kStatusLen]{};
+     /// Refreshes the tiles when the history changes under an open screen.
+     ObserverGuard history_obs_;
+-#if defined(HELIX_KILN_CREATOR5)
+     /// Kiln's own guided runs, which no calibration step stands for: nozzle_xy and
+     /// motor_ripple and all_heaters, shown where the printer's config has their macro.
+     std::array<helix::Subject, 3> kiln_shown_{};
+     std::array<helix::Subject, 3> kiln_tone_{};
+     std::array<helix::Subject, 3> kiln_status_{};
+     char kiln_status_bufs_[3][kStatusLen]{};
+-#endif
+     helix::Subject banner_shown_{};
+     helix::Subject banner_text_{};
+     char banner_text_buf_[kStatusLen]{};
+diff --git a/include/ui_settings_ad5x_ifs_firmware.h b/include/ui_settings_ad5x_ifs_firmware.h
+index ac71e89..ec3a833 100644
+--- a/include/ui_settings_ad5x_ifs_firmware.h
++++ b/include/ui_settings_ad5x_ifs_firmware.h
+@@ -37,7 +37,7 @@
+  * shows the progress and the result; what it shows comes from
+  * ad5x_ifs_firmware_view.h.
+  *
+- * HELIX_KILN_AD5X builds only: elsewhere nothing is asked and the row stays
++ * Printers with an IFS only: elsewhere nothing is asked and the row stays
+  * hidden.
+  *
+  * @pattern Overlay (lazy init) over a process-wide model
+@@ -84,7 +84,7 @@ inline constexpr uint32_t kSwitchTimeoutMs = 45000;
+ /// How long after a request IFS objects aren't reported by the hardware check
+ inline constexpr uint32_t kHardwareQuietMs = 10 * 60 * 1000;
+ 
+-/// True on HELIX_KILN_AD5X builds; tests override it.
++/// The printer has an IFS (kiln_device.h); tests override it.
+ bool built_in();
+ void set_built_in_for_test(std::optional<bool> value);
+ 
+diff --git a/mk/splash.mk b/mk/splash.mk
+index 7f2751e..43b34a1 100644
+--- a/mk/splash.mk
++++ b/mk/splash.mk
+@@ -97,6 +97,7 @@ SPLASH_EXTRA_OBJS := \
+     $(BUILD_DIR)/splash/log_redact.o \
+     $(BUILD_DIR)/splash/platform_info.o \
+     $(BUILD_DIR)/splash/board_identity.o \
++    $(BUILD_DIR)/splash/kiln_device.o \
+     $(BUILD_DIR)/splash/json_utils.o \
+     $(BUILD_DIR)/splash/display_metrics.o \
+     $(BUILD_DIR)/splash/platform_table.o \
+@@ -208,6 +209,11 @@ $(BUILD_DIR)/splash/board_identity.o: src/platform/board_identity.cpp $(LIBHV_LI
+ 	@echo "[CXX] $< (splash)"
+ 	$(Q)$(CXX) $(SPLASH_CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+ 
++# config.cpp and the display backends ask what the printer is (Kiln OS)
++$(BUILD_DIR)/splash/kiln_device.o: src/platform/kiln_device.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/splash
++	@echo "[CXX] $< (splash)"
++	$(Q)$(CXX) $(SPLASH_CXXFLAGS) $(DEPFLAGS) -c $< -o $@
++
+ # board_identity.cpp reads release_info.json through json_util, whose lookups
+ # are compiled once in json_utils.cpp, so it links with every binary that does.
+ $(BUILD_DIR)/splash/json_utils.o: src/core/json_utils.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/splash
+diff --git a/mk/watchdog.mk b/mk/watchdog.mk
+index 7b4f44a..71259c8 100644
+--- a/mk/watchdog.mk
++++ b/mk/watchdog.mk
+@@ -108,6 +108,7 @@ WATCHDOG_EXTRA_OBJS := $(BUILD_DIR)/watchdog/config.o \
+                        $(BUILD_DIR)/watchdog/log_redact.o \
+                        $(BUILD_DIR)/watchdog/platform_info.o \
+                        $(BUILD_DIR)/watchdog/board_identity.o \
++                       $(BUILD_DIR)/watchdog/kiln_device.o \
+                        $(BUILD_DIR)/watchdog/json_utils.o \
+                        $(BUILD_DIR)/watchdog/install_root_cwd.o \
+                        $(BUILD_DIR)/watchdog/display_metrics.o \
+@@ -265,6 +266,11 @@ $(BUILD_DIR)/watchdog/board_identity.o: src/platform/board_identity.cpp $(LIBHV_
+ 	@echo "[CXX] $< (watchdog)"
+ 	$(Q)$(CXX) $(WATCHDOG_CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+ 
++# config.cpp and the display backends ask what the printer is (Kiln OS)
++$(BUILD_DIR)/watchdog/kiln_device.o: src/platform/kiln_device.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/watchdog
++	@echo "[CXX] $< (watchdog)"
++	$(Q)$(CXX) $(WATCHDOG_CXXFLAGS) $(DEPFLAGS) -c $< -o $@
++
+ # board_identity.cpp reads release_info.json through json_util, whose lookups
+ # are compiled once in json_utils.cpp, so it links with every binary that does.
+ $(BUILD_DIR)/watchdog/json_utils.o: src/core/json_utils.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/watchdog
+diff --git a/src/application/moonraker_manager.cpp b/src/application/moonraker_manager.cpp
+index 80f7b42..5f0187e 100644
+--- a/src/application/moonraker_manager.cpp
++++ b/src/application/moonraker_manager.cpp
+@@ -131,11 +131,9 @@ bool MoonrakerManager::init(const RuntimeConfig& runtime_config, Config* config)
+     }
+ #endif
+ 
+-#if defined(HELIX_KILN_CREATOR5)
+     // Kiln OS's Creator 5 image: the type follows kiln-model at every start, not
+     // only when Klipper's discovery runs (Kiln's Klipper may be off).
+     PrinterDetector::kiln_creator5_type_follows_model(config);
+-#endif
+ 
+     if (config) {
+         configure_timeouts(config);
+diff --git a/src/application/xml_hot_reloader.cpp b/src/application/xml_hot_reloader.cpp
+index 4a53fd1..b9dd2a0 100644
+--- a/src/application/xml_hot_reloader.cpp
++++ b/src/application/xml_hot_reloader.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "core/update_queue.h"
+ #include "helix_thread.h"
++#include "kiln_device.h"
+ #include "xml_registration.h"
+ 
+ #include <spdlog/spdlog.h>
+@@ -279,6 +280,15 @@ void XmlHotReloader::scan_and_reload() {
+         auto comp_name = component_name_from_path(fs::path(abs_path));
+         auto lvgl_path = file_to_lvgl_path_[abs_path];
+ 
++        // Another printer's version of the page, or the common one where this
++        // printer has its own (Kiln OS)
++        const auto in_ui_xml = lvgl_path.rfind("ui_xml/");
++        if (in_ui_xml != std::string::npos &&
++            !kiln::xml_file_is_printers(lvgl_path.substr(in_ui_xml + 7))) {
++            cached_mtime = current_mtime;
++            continue;
++        }
++
+         // A fresh registration from the file alone would lose what C++ pushed
+         // into the scope (globals: the theme constants).
+         if (helix::is_xml_component_cpp_extended(comp_name)) {
+diff --git a/src/platform/display/display_backend_fbdev.cpp b/src/platform/display/display_backend_fbdev.cpp
+index b25a5d4..bb28188 100644
+--- a/src/platform/display/display_backend_fbdev.cpp
++++ b/src/platform/display/display_backend_fbdev.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "display_backend_fbdev.h"
+ 
++#include "kiln_device.h"
+ #include "config.h"
+ #include "env_knobs.h"
+ #include "fbdev_signal_clear.h"
+@@ -236,6 +237,10 @@ void page_flip_install(lv_display_t* disp, const std::string& device) {
+         spdlog::info("[Fbdev Backend] Page flip off (HELIX_FBDEV_PAGEFLIP={})", env);
+         return;
+     }
++    // Not tried on Kiln OS's AD5X, whose driver may offer it too: only when asked for
++    if (env == nullptr && helix::kiln::device_id() == "ad5x") {
++        return;
++    }
+     if (lv_linux_fbdev_get_swap_rb(disp)) {
+         spdlog::info("[Fbdev Backend] Page flip off: R/B swapped framebuffer");
+         return;
+diff --git a/src/platform/input/touch_calibration_wrapper.cpp b/src/platform/input/touch_calibration_wrapper.cpp
+index 395a2d6..8655f8c 100644
+--- a/src/platform/input/touch_calibration_wrapper.cpp
++++ b/src/platform/input/touch_calibration_wrapper.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "touch_calibration_wrapper.h"
+ 
++#include "kiln_device.h"
+ #include "config.h"
+ #include "display_backend.h"
+ #include "helix_display_telemetry.h"
+@@ -459,7 +460,7 @@ TouchRangeSettings load_touch_range() {
+ }
+ 
+ namespace {
+-// Kiln OS (HELIX_KILN_AD5X, set by its helixscreen.mk): tag saved ranges
++// Kiln OS's AD5X (its touch driver's units differ by kernel): tag saved ranges
+ std::optional<bool> s_kiln_touch_units_override;
+ } // namespace
+ 
+@@ -468,11 +469,7 @@ const char* kiln_touch_units(const std::string& kernel_release) {
+ }
+ 
+ bool kiln_touch_units_tagged() {
+-#if defined(HELIX_KILN_AD5X)
+-    return s_kiln_touch_units_override.value_or(true);
+-#else
+-    return s_kiln_touch_units_override.value_or(false);
+-#endif
++    return s_kiln_touch_units_override.value_or(kiln::device_id() == "ad5x");
+ }
+ 
+ void set_kiln_touch_units_tagged_for_test(std::optional<bool> on) {
+diff --git a/src/platform/kiln_device.cpp b/src/platform/kiln_device.cpp
+new file mode 100644
+index 0000000..36b1eb7
+--- /dev/null
++++ b/src/platform/kiln_device.cpp
+@@ -0,0 +1,114 @@
++// Copyright (C) 2026 356C LLC
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#include "kiln_device.h"
++
++#include "core/data_root_resolver.h"
++#include "helix_fs.h"
++
++#include <spdlog/spdlog.h>
++
++#include <fstream>
++#include <map>
++#include <mutex>
++#include <set>
++#include <sstream>
++
++#include "hv/json.hpp"
++
++namespace helix::kiln {
++namespace {
++
++constexpr const char* kDeviceFile = "/etc/kiln/device.json";
++
++struct Device {
++    std::string id;
++    std::set<std::string> features;
++    std::map<std::string, std::string> params; // "feature name"
++};
++
++Device parse(const std::string& text) {
++    Device d;
++    const auto j = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false);
++    if (!j.is_object()) {
++        spdlog::warn("[KilnDevice] {} is not a description", kDeviceFile);
++        return d;
++    }
++    if (const auto id = j.find("id"); id != j.end() && id->is_string()) {
++        d.id = id->get<std::string>();
++    }
++    if (const auto f = j.find("features"); f != j.end() && f->is_object()) {
++        for (const auto& [name, there] : f->items()) {
++            if (there.is_boolean() && there.get<bool>()) {
++                d.features.insert(name);
++            }
++        }
++    }
++    if (const auto p = j.find("feature_params"); p != j.end() && p->is_object()) {
++        for (const auto& [name, values] : p->items()) {
++            if (!values.is_object()) {
++                continue;
++            }
++            for (const auto& [key, v] : values.items()) {
++                d.params[name + " " + key] = v.is_string() ? v.get<std::string>() : v.dump();
++            }
++        }
++    }
++    return d;
++}
++
++std::mutex s_mutex;
++std::optional<Device> s_device;
++
++const Device& device() {
++    const std::lock_guard<std::mutex> lock(s_mutex);
++    if (!s_device) {
++        std::ifstream in(kDeviceFile);
++        std::stringstream text;
++        text << in.rdbuf();
++        s_device = in ? parse(text.str()) : Device{};
++        spdlog::info("[KilnDevice] {}", s_device->id.empty() ? "no description" : s_device->id);
++    }
++    return *s_device;
++}
++
++} // namespace
++
++const std::string& device_id() {
++    return device().id;
++}
++
++bool has(const std::string& feature) {
++    return device().features.count(feature) != 0;
++}
++
++std::string param(const std::string& feature, const std::string& name) {
++    const auto& params = device().params;
++    const auto it = params.find(feature + " " + name);
++    return it == params.end() ? std::string() : it->second;
++}
++
++void set_device_json_for_test(const std::optional<std::string>& json) {
++    const std::lock_guard<std::mutex> lock(s_mutex);
++    s_device = json ? std::optional<Device>(parse(*json)) : std::nullopt;
++}
++
++std::string xml_file_for_printer(const std::string& filename) {
++    const size_t slash = filename.rfind('/');
++    const std::string name = slash == std::string::npos ? filename : filename.substr(slash + 1);
++    if (has("filament.ifs")) {
++        const std::string own = "variants/ifs/" + name;
++        if (helix::fs::exists(helix::asset_path("ui_xml/" + own))) {
++            return own;
++        }
++    }
++    return filename;
++}
++
++bool xml_file_is_printers(const std::string& filename) {
++    const std::string name = filename.substr(filename.rfind('/') + 1);
++    return filename.rfind("variants/", 0) == 0 ? xml_file_for_printer(name) == filename
++                                               : xml_file_for_printer(filename) == filename;
++}
++
++} // namespace helix::kiln
+diff --git a/src/printer/ams_backend_toolchanger.cpp b/src/printer/ams_backend_toolchanger.cpp
+index 59d48c1..819992f 100644
+--- a/src/printer/ams_backend_toolchanger.cpp
++++ b/src/printer/ams_backend_toolchanger.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "ams_backend_toolchanger.h"
+ 
++#include "kiln_device.h"
+ #include "ams_device_action_value.h"
+ #include "ams_device_sections.h"
+ #include "ams_error.h"
+@@ -2148,21 +2149,18 @@ helix::mount_feed::Request AmsBackendToolChanger::build_feed_request(const std::
+                    ? fmt::format("the hot end of Tool {} while it is docked", docked.front())
+                    : fmt::format("the hot ends of Tools {} while they are docked", numbers(docked));
+     };
+-#if defined(HELIX_KILN_CREATOR5)
+     // The Creator 5 is fed from outside: a hole for each tool on its right side,
+     // and a tube up over the lid to the tool, docked or not
+     std::vector<int> all = on_carriage;
+     all.insert(all.end(), docked.begin(), docked.end());
+     std::sort(all.begin(), all.end());
+-    if (load) {
++    if (load && kiln::device_id() == "creator5") {
+         req.prompt_text = fmt::format(
+             "Push the filament into hole{} {} on the right side of the printer (1 is nearest the "
+             "door). Keep feeding it by hand through the tube until it stops at the tool, then tap "
+             "Continue",
+             all.size() == 1 ? "" : "s", numbers(all));
+-    } else
+-#endif
+-    if (on_carriage.empty()) {
++    } else if (on_carriage.empty()) {
+         req.prompt_text =
+             docked.size() == 1
+                 ? fmt::format("Insert filament into {}, then tap Continue", docked_phrase())
+diff --git a/src/printer/calibration_catalog_inputs.cpp b/src/printer/calibration_catalog_inputs.cpp
+index 80137c4..2007cba 100644
+--- a/src/printer/calibration_catalog_inputs.cpp
++++ b/src/printer/calibration_catalog_inputs.cpp
+@@ -73,9 +73,7 @@ CatalogInputs catalog_inputs_from(const PrinterState& state) {
+     in.z_offset_reapplied_per_head =
+         profile.z_offset_reapplied_per_head() && !profile.head_offset_reported();
+     in.z_strategy = profile.z_offset_calibration_strategy();
+-#if defined(HELIX_KILN_CREATOR5)
+     in.z_offset_per_tool = state.get_discovery().has_macro("KILN_NOZZLE_BOWL");
+-#endif
+     in.scanning_probe = z_probe_scans();
+     if (IMoonrakerAPI* api = get_moonraker_api(); api && api->advanced().has_bed_mesh()) {
+         in.mesh_points = mesh_points_of(api->advanced().get_active_bed_mesh());
+diff --git a/src/printer/hardware_validator.cpp b/src/printer/hardware_validator.cpp
+index c46cee6..7e5e1bd 100644
+--- a/src/printer/hardware_validator.cpp
++++ b/src/printer/hardware_validator.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "hardware_validator.h"
+ 
++#include "kiln_device.h"
+ #include "ams_types.h"
+ #include "config.h"
+ #include "hardware_inventory.h"
+@@ -52,7 +53,8 @@ const char* missing_message(inv::Kind kind) {
+     case inv::Kind::FilamentSensor:
+         return TR_NOOP("Configured filament sensor not found");
+     case inv::Kind::FilamentSystem:
+-        return TR_NOOP("AMS/MMU system not detected");
++        return kiln::has("filament.ifs") ? TR_NOOP("IFS not detected")
++                                         : TR_NOOP("AMS/MMU system not detected");
+     default:
+         return TR_NOOP("Configured hardware no longer present");
+     }
+diff --git a/src/printer/printer_detector.cpp b/src/printer/printer_detector.cpp
+index dcf0f1c..21b2232 100644
+--- a/src/printer/printer_detector.cpp
++++ b/src/printer/printer_detector.cpp
+@@ -4,9 +4,7 @@
+ #include "printer_detector.h"
+ 
+ #include "app_globals.h"
+-#if defined(HELIX_KILN_CREATOR5)
+ #include "board_identity.h"
+-#endif
+ #include "config.h"
+ #include "core/data_root_resolver.h"
+ #include "core/error_reporting.h"
+@@ -2085,7 +2083,6 @@ std::string boot_migration_preset(const std::string& base_preset,
+ }
+ } // namespace
+ 
+-#if defined(HELIX_KILN_CREATOR5)
+ // Kiln OS builds one image for the Creator 5 and the 5 Pro. kiln-model finds the
+ // model at every start and puts it in os-release's VERSION_CODENAME, which
+ // board::current() reads (docs/creator5/model-detection.md in Kiln OS). A type
+@@ -2115,7 +2112,6 @@ bool PrinterDetector::kiln_creator5_type_follows_model(Config* config) {
+     spdlog::info("[PrinterDetector] Kiln OS: printer type '{}' -> '{}' (kiln-model)", saved, want);
+     return true;
+ }
+-#endif
+ 
+ bool PrinterDetector::auto_detect_and_save(const helix::PrinterDiscovery& discovery,
+                                            Config* config) {
+@@ -2124,9 +2120,7 @@ bool PrinterDetector::auto_detect_and_save(const helix::PrinterDiscovery& discov
+         return false;
+     }
+ 
+-#if defined(HELIX_KILN_CREATOR5)
+     kiln_creator5_type_follows_model(config);
+-#endif
+ 
+     std::string saved_type =
+         config->get<std::string>(config->df() + helix::wizard::PRINTER_TYPE, "");
+diff --git a/src/printer/printer_state.cpp b/src/printer/printer_state.cpp
+index 1c66ef3..426504d 100644
+--- a/src/printer/printer_state.cpp
++++ b/src/printer/printer_state.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include "printer_state.h"
+ 
++#include "kiln_device.h"
+ #include "app_globals.h"
+ #include "capability_overrides.h"
+ #include "chamber_heater_assignment.h"
+@@ -1132,14 +1133,11 @@ void PrinterState::set_printer_type_internal(const std::string& type) {
+ 
+     // Does the automatic tool offset calibration make the paper test redundant?
+     // Opt-in per printer; the default keeps the paper test for the reference tool.
+-#ifdef HELIX_KILN_CREATOR5
+-    // The Z offset page has Kiln's paper test and bowl beside the tool offsets'
+-    // guided run: both entries show
+-    capabilities_state().set_hide_manual_z_calibration(false);
+-#else
++    // Not where Kiln measures the heads' nozzles: its Z offset page has the paper
++    // test and the bowl beside the tool offsets' guided run, both entries show
+     capabilities_state().set_hide_manual_z_calibration(
++        kiln::param("tool.multi", "nozzle_height").empty() &&
+         PrinterDetector::hide_manual_z_calibration(type));
+-#endif
+ 
+     // Recalculate composite visibility subjects
+     update_gcode_modification_visibility();
+diff --git a/src/printer/tool_offsets.cpp b/src/printer/tool_offsets.cpp
+index c0df58e..16ca2b7 100644
+--- a/src/printer/tool_offsets.cpp
++++ b/src/printer/tool_offsets.cpp
+@@ -396,7 +396,6 @@ bool detect_reforge(const PrinterDiscovery& hw) {
+            std::find(objects.begin(), objects.end(), kReforgeChangerObject) != objects.end();
+ }
+ 
+-#if defined(HELIX_KILN_CREATOR5)
+ // --- Kiln OS on the Creator 5 -------------------------------------------------
+ //
+ // Kiln's [creator5_toolchange] publishes klipper-toolchanger's `toolchanger`
+@@ -410,7 +409,6 @@ bool detect_kiln_c5(const PrinterDiscovery& hw) {
+     return hw.has_tool_changer() &&
+            std::find(objects.begin(), objects.end(), kKilnC5ChangerObject) != objects.end();
+ }
+-#endif
+ 
+ const std::vector<Provider>& providers() {
+     // Row order is match priority, as in z_offset_persistence.cpp. MedusaHC
+@@ -440,10 +438,8 @@ const std::vector<Provider>& providers() {
+          // (Z carries each tool's own station gap), so this keeps the
+          // klipper-toolchanger answer.
+          0, &stage_reforge},
+-#if defined(HELIX_KILN_CREATOR5)
+         {"Kiln creator5_toolchange", &detect_kiln_c5, &supports_axis_toolchanger,
+          &status_objects_none, &read_toolchanger, nullptr, nullptr, nullptr, false, nullptr, 0},
+-#endif
+         {"klipper-toolchanger", &detect_toolchanger, &supports_axis_toolchanger,
+          &status_objects_none, &read_toolchanger, nullptr, &set_toolchanger, &save_toolchanger,
+          true, nullptr,
+diff --git a/src/printer/toolchanger_addon.cpp b/src/printer/toolchanger_addon.cpp
+index 4da814a..e52d021 100644
+--- a/src/printer/toolchanger_addon.cpp
++++ b/src/printer/toolchanger_addon.cpp
+@@ -389,7 +389,6 @@ std::string zr_clean_gcode(const PrinterDiscovery& hw) {
+     return hw.has_macro("WIPE_NOZZLE") ? "WIPE_NOZZLE" : "";
+ }
+ 
+-#if defined(HELIX_KILN_CREATOR5)
+ // --- Kiln OS on the FlashForge Creator 5 --------------------------------------
+ //
+ // Kiln's [creator5_toolchange] extra publishes `toolchanger` and `tool T<n>` as
+@@ -408,7 +407,6 @@ bool kiln_c5_detect(const PrinterDiscovery& hw) {
+ std::string kiln_c5_unselect_gcode(const PrinterDiscovery& /*hw*/) {
+     return "UNSELECT_TOOL";
+ }
+-#endif
+ 
+ const std::vector<Provider>& providers() {
+     static const std::vector<Provider> table = {
+@@ -438,14 +436,12 @@ const std::vector<Provider>& providers() {
+          /*resume_min_nozzle_c=*/0, zr_clean_gcode, /*resume_command=*/nullptr,
+          /*toolchanger_is_a_view=*/true, ToolheadStyle::AUTO, zr_unload_gcode,
+          /*feed_mounts_head=*/true},
+-#if defined(HELIX_KILN_CREATOR5)
+         {"Kiln Creator 5", kiln_c5_detect, /*status_objects=*/nullptr, nullptr, nullptr,
+          // HEAD_LABEL_OK: Kiln's select command for a toolchanger whose tools are its heads
+          "SELECT_TOOL T=", kiln_c5_unselect_gcode, /*owns_swap=*/true, nullptr, nullptr,
+          /*feeds_through_mount=*/true, /*resume_min_nozzle_c=*/0, nullptr,
+          /*resume_command=*/nullptr, /*toolchanger_is_a_view=*/true, ToolheadStyle::AUTO,
+          /*unload_gcode=*/nullptr, /*feed_mounts_head=*/false},
+-#endif
+     };
+     return table;
+ }
+diff --git a/src/settings/config.cpp b/src/settings/config.cpp
+index 2b871c2..84267f1 100644
+--- a/src/settings/config.cpp
++++ b/src/settings/config.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "config.h"
+ 
++#include "kiln_device.h"
+ #include "completion_alert_mode.h"
+ #include "utils/network_validation.h"
+ 
+@@ -1137,13 +1138,11 @@ void Config::init(const std::string& config_path, LoadPolicy policy) {
+         config_modified = true;
+     }
+ 
+-#if defined(HELIX_KILN_AD5X)
+     // Kiln OS: the AD5X toolhead sensor is `filament_switch_sensor toolhead`,
+     // not zMod's head_switch_sensor (printers moved from zMod, upstream's preset).
+-    if (!from_newer_build && kiln_migrate_ad5x_head_sensor(data)) {
++    if (!from_newer_build && kiln::device_id() == "ad5x" && kiln_migrate_ad5x_head_sensor(data)) {
+         config_modified = true;
+     }
+-#endif
+ 
+     // log_level intentionally NOT migrated - absence allows test_mode fallback
+ 
+@@ -1724,13 +1723,12 @@ std::optional<json> load_preset(const std::string& preset_name, bool report_fail
+         }
+         return std::nullopt;
+     }
+-#if defined(HELIX_KILN_AD5X)
+     // Kiln OS: the preset's head_switch_sensor is `toolhead` here, or the
+     // sensor migration would add it back at every start.
+-    if (preset_name == "ad5x" && preset.contains("printer") && preset["printer"].is_object()) {
++    if (kiln::device_id() == "ad5x" && preset_name == "ad5x" && preset.contains("printer") &&
++        preset["printer"].is_object()) {
+         kiln_rename_ad5x_head_sensor(preset["printer"]);
+     }
+-#endif
+     return preset;
+ }
+ 
+diff --git a/src/settings/settings_manager.cpp b/src/settings/settings_manager.cpp
+index ac0c106..5f0f482 100644
+--- a/src/settings/settings_manager.cpp
++++ b/src/settings/settings_manager.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "settings_manager.h"
+ 
++#include "kiln_device.h"
+ #include "ams_backend.h"
+ #include "ams_state.h"
+ #include "app_globals.h"
+@@ -69,24 +70,12 @@ float jog_distance_default(helix::JogMode mode, bool outer) {
+ }
+ } // namespace
+ 
+-// Z Buttons Move: Auto, which follows the kinematics, except on the Kiln OS
+-// AD5X build (HELIX_KILN_AD5X, set in buildroot/package/helixscreen/helixscreen.mk).
+-// The AD5X's bed moves in Z, so Auto shows Raise bed / Lower bed, and where
+-// the labels are hidden its up arrow brings the nozzle closer. Nozzle puts
+-// Raise nozzle (+Z) on top, as Kiln OS 1.0 did. Only the default: a choice
+-// stored in settings.json, Bed or Auto included, is kept.
+-#if defined(HELIX_KILN_AD5X)
+-static constexpr int kZMovementStyleDefault = static_cast<int>(ZMovementStyle::NOZZLE_MOVES);
+-#else
+-static constexpr int kZMovementStyleDefault = static_cast<int>(ZMovementStyle::AUTO);
+-#endif
+-
+ using settings::Scope;
+ // Row order is SettingsManager::Key. PerPrinter rows follow the active printer.
+ static constexpr settings::PersistedSetting SETTINGS[] = {
+     // 0=Auto, 1=Bed Moves, 2=Nozzle Moves
+     {"settings_z_movement_style", "z_movement_style", Scope::PerPrinter, false,
+-     kZMovementStyleDefault, 0, 2, "z_movement_style"},
++     0, 0, 2, "z_movement_style"},
+     // bed_drying::EnclosureStyle: 0=Auto, 1=Enclosed, 2=Open
+     {"settings_enclosure_style", "enclosure_style", Scope::PerPrinter, false, 0, 0, 2,
+      "enclosure_style"},
+@@ -247,6 +236,17 @@ SettingsManager::SettingsManager() : settings_(SETTINGS) {
+     spdlog::trace("[SettingsManager] Constructor");
+ }
+ 
++void SettingsManager::show_printer_defaults() {
++    // Z Buttons Move: Auto follows the kinematics. The AD5X's bed moves in Z, so
++    // Auto shows Raise bed / Lower bed there, and where the labels are hidden its
++    // up arrow brings the nozzle closer. On Kiln OS's AD5X the default is Nozzle:
++    // Raise nozzle (+Z) on top, as Kiln OS 1.0 did. A choice stored in
++    // settings.json, Bed or Auto included, is kept.
++    if (kiln::device_id() == "ad5x" && !settings_.stored(Key::ZMovementStyle)) {
++        settings_.show_default(Key::ZMovementStyle, static_cast<int>(ZMovementStyle::NOZZLE_MOVES));
++    }
++}
++
+ void SettingsManager::init_subjects() {
+     if (subjects_initialized_) {
+         spdlog::debug("[SettingsManager] Subjects already initialized, skipping");
+@@ -266,6 +266,7 @@ void SettingsManager::init_subjects() {
+     MaterialSettingsManager::instance().init();
+ 
+     settings_.init(subjects_);
++    show_printer_defaults();
+     UI_MANAGED_SUBJECT_STRING(toolhead_style_options_subject_, toolhead_style_options_buf_,
+                               get_toolhead_style_options().c_str(),
+                               "settings_toolhead_style_options", subjects_);
+@@ -380,6 +381,7 @@ void SettingsManager::reload_from_config() {
+         return;
+     }
+     settings_.reload();
++    show_printer_defaults();
+     sync_tool_number_style_mirror();
+     resolve_lane_numbering();
+     load_jog_distances();
+diff --git a/src/ui/calibration/kiln_run_text.cpp b/src/ui/calibration/kiln_run_text.cpp
+index ae1c0ad..a244bc8 100644
+--- a/src/ui/calibration/kiln_run_text.cpp
++++ b/src/ui/calibration/kiln_run_text.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ #include "kiln_run_text.h"
+ 
++#include "kiln_device.h"
+ #include "ui_kiln_run_overlay.h"
+ 
+ #include "action_prompt_manager.h"
+@@ -467,7 +468,9 @@ PromptData kiln_prompt_translated(const PromptData& data) {
+                                [&b](const char* c) { return b.gcode.rfind(c, 0) == 0; });
+         });
+     PromptData out = data;
+-    if (!ours) {
++    // The AD5X's setup has prompts with the same commands and no texts here: half
++    // of one translated is worse than none
++    if (!ours || !kiln::has("tool.multi")) {
+         return out;
+     }
+     out.title = kiln_run_text(out.title);
+diff --git a/src/ui/calibration/ui_calibration_hub_overlay.cpp b/src/ui/calibration/ui_calibration_hub_overlay.cpp
+index 33951a8..6d17220 100644
+--- a/src/ui/calibration/ui_calibration_hub_overlay.cpp
++++ b/src/ui/calibration/ui_calibration_hub_overlay.cpp
+@@ -3,9 +3,7 @@
+ 
+ #include "ui_calibration_run_overlay.h"
+ #include "ui_callback_helpers.h"
+-#if defined(HELIX_KILN_CREATOR5)
+ #include "ui_kiln_run_overlay.h"
+-#endif
+ 
+ #include "app_globals.h"
+ #include "calibration_catalog_inputs.h"
+@@ -25,18 +23,15 @@
+ #include <spdlog/fmt/fmt.h>
+ #include <spdlog/spdlog.h>
+ 
+-#if defined(HELIX_KILN_CREATOR5)
+ #include "translation_loader.h"
+ 
+ #include <algorithm>
+ #include <cctype>
+ #include <string_view>
+-#endif
+ #include <cstring>
+ 
+ namespace helix::ui {
+ 
+-#if defined(HELIX_KILN_CREATOR5)
+ namespace {
+ /// A guided run of Kiln's (kiln_run_overlay) with a tile here.
+ struct KilnRunTile {
+@@ -72,7 +67,6 @@ const char* kiln_step_id(const KilnRunTile& run) {
+     return run.shown + std::strlen("cal_shown_");
+ }
+ } // namespace
+-#endif
+ 
+ bool tile_shows_reading(calibration::StepKind kind) {
+     using calibration::StepKind;
+@@ -151,7 +145,6 @@ int calibration_steps_due([[maybe_unused]] bool optional) {
+             due += history.entry(s.id) || on_printer.setup_wizard_did(s.id) ? 0 : 1;
+         }
+     }
+-#if defined(HELIX_KILN_CREATOR5)
+     // The guided run starts with the bowl and the motors there (as the first setup)
+     if (get_printer_state().get_discovery().kiln_bowl_ready()) {
+         due += history.entry("z_offset") ? 0 : 1;
+@@ -161,7 +154,6 @@ int calibration_steps_due([[maybe_unused]] bool optional) {
+             }
+         }
+     }
+-#endif
+     return due;
+ }
+ 
+@@ -180,14 +172,12 @@ void CalibrationHubOverlay::init_subjects() {
+         UI_MANAGED_SUBJECT_STRING(status_[i], status_bufs_[i], "", names_[i * 3 + 2].c_str(),
+                                   subjects_);
+     }
+-#if defined(HELIX_KILN_CREATOR5)
+     for (size_t i = 0; i < kKilnRuns.size(); ++i) {
+         UI_MANAGED_SUBJECT_INT(kiln_shown_[i], 0, kKilnRuns[i].shown, subjects_);
+         UI_MANAGED_SUBJECT_INT(kiln_tone_[i], 0, kKilnRuns[i].tone, subjects_);
+         UI_MANAGED_SUBJECT_STRING(kiln_status_[i], kiln_status_bufs_[i], "", kKilnRuns[i].status,
+                                   subjects_);
+     }
+-#endif
+     UI_MANAGED_SUBJECT_INT(banner_shown_, 0, "cal_run_banner_shown", subjects_);
+     UI_MANAGED_SUBJECT_STRING(banner_text_, banner_text_buf_, "", "cal_run_banner_text", subjects_);
+     // Runs from StaticSubjectRegistry::deinit_all(), which may come after
+@@ -243,7 +233,6 @@ void CalibrationHubOverlay::refresh() {
+         lv_subject_set_int(&tone_[i], static_cast<int>(status.tone));
+         lv_subject_set_string(&status_[i], status.text.c_str());
+     }
+-#if defined(HELIX_KILN_CREATOR5)
+     const auto& objects = get_printer_state().get_discovery().printer_objects();
+     const bool bowl = get_printer_state().get_discovery().kiln_bowl_ready();
+     for (size_t i = 0; i < kKilnRuns.size(); ++i) {
+@@ -264,7 +253,6 @@ void CalibrationHubOverlay::refresh() {
+             : bowl ? lv_tr("Never run")
+                    : lv_tr(kKilnRuns[i].detail));
+     }
+-#endif
+     std::vector<calibration::StepInfo> picked;
+     const int due = calibration_steps_due(/*optional=*/true);
+     for (const auto& s : calibration::guided_run_steps(steps)) {
+@@ -277,11 +265,9 @@ void CalibrationHubOverlay::refresh() {
+     picked.clear();
+ #endif
+     int minutes = calibration::total_minutes(picked);
+-#if defined(HELIX_KILN_CREATOR5)
+     if (get_printer_state().get_discovery().kiln_bowl_ready()) {
+         minutes += kiln_first_minutes();
+     }
+-#endif
+     lv_subject_set_int(&banner_shown_, picked.empty() ? 0 : 1);
+     lv_subject_set_string(&banner_text_, guided_banner_text(due, minutes).c_str());
+     spdlog::debug("[{}] {} calibration step(s)", get_name(), steps.size());
+@@ -299,7 +285,6 @@ void init_calibration_hub_row_handler() {
+              open_tip_forming_overlay();
+ #endif
+          }},
+-#if defined(HELIX_KILN_CREATOR5)
+         {"on_kiln_run_tile_clicked",
+          [](lv_event_t* e) {
+              const char* step = static_cast<const char*>(lv_event_get_user_data(e));
+@@ -309,15 +294,12 @@ void init_calibration_hub_row_handler() {
+                  }
+              }
+          }},
+-#endif
+         {"on_guided_calibration_clicked",
+          [](lv_event_t*) {
+-#if defined(HELIX_KILN_CREATOR5)
+              if (get_printer_state().get_discovery().kiln_bowl_ready()) {
+                  start_kiln_first_calibration([]() { get_calibration_run_overlay().open(); });
+                  return;
+              }
+-#endif
+ #if !defined(HELIX_PLATFORM_ESP32)
+              get_calibration_run_overlay().open();
+ #endif
+diff --git a/src/ui/calibration/ui_calibration_run_overlay.cpp b/src/ui/calibration/ui_calibration_run_overlay.cpp
+index ba1b74a..ecad5b9 100644
+--- a/src/ui/calibration/ui_calibration_run_overlay.cpp
++++ b/src/ui/calibration/ui_calibration_run_overlay.cpp
+@@ -518,10 +518,8 @@ void CalibrationRunOverlay::on_dismissed() {
+ }
+ 
+ void CalibrationRunOverlay::prepare_pick() {
+-#if defined(HELIX_KILN_CREATOR5)
+     // Kiln's Creator 5: four tools
+     lv_subject_set_int(&kiln_tools_, get_printer_state().get_discovery().has_macro("KILN_NOZZLE_BOWL") ? 1 : 0);
+-#endif
+     candidates_ =
+         calibration::guided_run_steps(calibration::current_printer_steps(get_printer_state()));
+     picked_.fill(false);
+diff --git a/src/ui/calibration/ui_kiln_run_overlay.cpp b/src/ui/calibration/ui_kiln_run_overlay.cpp
+index f35b2d0..899ee53 100644
+--- a/src/ui/calibration/ui_kiln_run_overlay.cpp
++++ b/src/ui/calibration/ui_kiln_run_overlay.cpp
+@@ -307,7 +307,7 @@ void KilnRunOverlay::apply(const KilnRunStatus& status, bool sent_after_close) {
+ 
+ std::string temperatures_in_display_unit(const std::string& text) {
+     // The printer writes Celsius, one number or "now of target"
+-    static const std::regex kTemp(R"((\d{1,3})( of )?(\d{1,3})? C\b)");
++    static const std::regex kTemp(R"((\d{1,3}(?:\.\d+)?)( of )?(\d{1,3}(?:\.\d+)?)? C\b)");
+     const auto show = [](const std::string& celsius) {
+         return std::to_string(units::to_display_temp_whole(std::stod(celsius)));
+     };
+diff --git a/src/ui/calibration/ui_overlay_pa_tuning.cpp b/src/ui/calibration/ui_overlay_pa_tuning.cpp
+index 62b950b..66ec2a4 100644
+--- a/src/ui/calibration/ui_overlay_pa_tuning.cpp
++++ b/src/ui/calibration/ui_overlay_pa_tuning.cpp
+@@ -346,10 +346,8 @@ void PaTuningOverlay::register_callbacks() {
+ 
+ void PaTuningOverlay::on_activate() {
+     OverlayBase::on_activate();
+-#if defined(HELIX_KILN_CREATOR5)
+     // Kiln's Creator 5: four tools
+     lv_subject_set_int(&kiln_tools_, get_printer_state().get_discovery().has_macro("KILN_NOZZLE_BOWL") ? 1 : 0);
+-#endif
+     if (stage_ == SETUP) {
+         // Direct drive or Bowden is a fact of the printer: only an unknown one is asked for it
+         const std::string drive =
+diff --git a/src/ui/filament/cold_pull_runner.cpp b/src/ui/filament/cold_pull_runner.cpp
+index 402f7b5..0d0e304 100644
+--- a/src/ui/filament/cold_pull_runner.cpp
++++ b/src/ui/filament/cold_pull_runner.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "cold_pull_runner.h"
+ 
++#include "kiln_device.h"
+ #include "ui_manual_pull_prompt.h"
+ #include "ui_temperature_utils.h"
+ 
+@@ -176,12 +177,8 @@ void ColdPullRunner::init_subjects() {
+     UI_MANAGED_SUBJECT_INT(changing_tool_, 0, "cold_pull_changing_tool", subjects_);
+     // The Creator 5's tools: a lever on the tool lets go of the filament pressed a little
+     // and cuts it pressed all the way, and the tube goes into the tool's top.
+-#if defined(HELIX_KILN_CREATOR5)
+-    constexpr int kLeverCuts = 1;
+-#else
+-    constexpr int kLeverCuts = 0;
+-#endif
+-    UI_MANAGED_SUBJECT_INT(lever_cuts_, kLeverCuts, "cold_pull_lever_cuts", subjects_);
++    const int lever_cuts = kiln::device_id() == "creator5" ? 1 : 0;
++    UI_MANAGED_SUBJECT_INT(lever_cuts_, lever_cuts, "cold_pull_lever_cuts", subjects_);
+     UI_MANAGED_SUBJECT_INT(progress_, 0, "cold_pull_progress", subjects_);
+     UI_MANAGED_SUBJECT_STRING(soak_text_, soak_text_buf_, "", "cold_pull_soak_text", subjects_);
+     UI_MANAGED_SUBJECT_STRING(pull_text_, pull_text_buf_, "", "cold_pull_pull_text", subjects_);
+diff --git a/src/ui/notify/ui_notification_history.cpp b/src/ui/notify/ui_notification_history.cpp
+index 16a81aa..aa54f3e 100644
+--- a/src/ui/notify/ui_notification_history.cpp
++++ b/src/ui/notify/ui_notification_history.cpp
+@@ -158,7 +158,7 @@ void NotificationHistory::seed_test_data() {
+     warning_entry.timestamp_ms = now - (45 * 60 * 1000); // 45 min ago
+     warning_entry.severity = ToastSeverity::WARNING;
+     strncpy(warning_entry.title, "Filament Low", sizeof(warning_entry.title) - 1);
+-    strncpy(warning_entry.message, "IFS slot 1 has less than 10m of filament remaining.",
++    strncpy(warning_entry.message, "AMS slot 1 has less than 10m of filament remaining.",
+             sizeof(warning_entry.message) - 1);
+     warning_entry.was_modal = false;
+     warning_entry.was_read = false;
+diff --git a/src/ui/print/ui_print_completion_modal.cpp b/src/ui/print/ui_print_completion_modal.cpp
+index a850594..6f94f4a 100644
+--- a/src/ui/print/ui_print_completion_modal.cpp
++++ b/src/ui/print/ui_print_completion_modal.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "ui_print_completion_modal.h"
+ 
++#include "kiln_device.h"
+ #include "ui_confetti.h"
+ #include "ui_modal.h"
+ #include "ui_widget_ref.h"
+@@ -92,27 +93,27 @@ void init_print_completion_subjects() {
+         s_subjects.publish("print_completion_has_cost", &s_has_cost_subject);
+         s_subjects.publish("print_completion_plate", &s_plate_subject);
+         s_subjects.publish("print_completion_has_plate", &s_has_plate_subject);
+-#if defined(HELIX_KILN_CREATOR5)
+         // Not on the AD5X, where it covers the print's picture. The bed is
+         // followed all the time: the Print Status page shows this too
+-        lv_subject_set_int(&s_has_plate_subject, 1);
+-        auto& temps = get_printer_state().temperature_state();
+-        static int s_owner = 0;
+-        SubjectLifetime lifetime;
+-        lv_subject_t* bed = temps.get_bed_temp_subject(lifetime);
+-        s_bed_observer = helix::ui::observe<int>(
+-            bed, &s_owner,
+-            [](int*, int deci) {
+-                // whole degrees: the text changes with those alone
+-                static int s_shown = -1000;
+-                const int whole = (deci + 5) / 10;
+-                if (whole != s_shown && s_plate_subject.is_live()) {
+-                    s_shown = whole;
+-                    lv_subject_set_string(&s_plate_subject, plate_advice(whole).c_str());
+-                }
+-            },
+-            lifetime);
+-#endif
++        if (kiln::device_id() == "creator5") {
++            lv_subject_set_int(&s_has_plate_subject, 1);
++            auto& temps = get_printer_state().temperature_state();
++            static int s_owner = 0;
++            SubjectLifetime lifetime;
++            lv_subject_t* bed = temps.get_bed_temp_subject(lifetime);
++            s_bed_observer = helix::ui::observe<int>(
++                bed, &s_owner,
++                [](int*, int deci) {
++                    // whole degrees: the text changes with those alone
++                    static int s_shown = -1000;
++                    const int whole = (deci + 5) / 10;
++                    if (whole != s_shown && s_plate_subject.is_live()) {
++                        s_shown = whole;
++                        lv_subject_set_string(&s_plate_subject, plate_advice(whole).c_str());
++                    }
++                },
++                lifetime);
++        }
+     });
+ }
+ 
+diff --git a/src/ui/settings/ui_settings_telemetry_data.cpp b/src/ui/settings/ui_settings_telemetry_data.cpp
+index 6bb6427..05d6208 100644
+--- a/src/ui/settings/ui_settings_telemetry_data.cpp
++++ b/src/ui/settings/ui_settings_telemetry_data.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include "ui_settings_telemetry_data.h"
+ 
++#include "kiln_device.h"
+ #include "ui_callback_helpers.h"
+ #include "ui_toast_manager.h"
+ #include "ui_utils.h"
+@@ -477,7 +478,7 @@ std::vector<TelemetryEventLine> describe_telemetry_event(const nlohmann::json& e
+         }
+         // AMS
+         if (const auto* a = section("ams")) {
+-            std::string line = "IFS:";
++            std::string line = kiln::has("filament.ifs") ? "IFS:" : "AMS:";
+             if (auto type = read_field<std::string>(*a, "type")) {
+                 line += " " + *type;
+             }
+diff --git a/src/ui/tour/first_run_tour.cpp b/src/ui/tour/first_run_tour.cpp
+index e3e385d..66c3a37 100644
+--- a/src/ui/tour/first_run_tour.cpp
++++ b/src/ui/tour/first_run_tour.cpp
+@@ -111,10 +111,10 @@ bool FirstRunTour::should_auto_start() {
+         spdlog::debug("[FirstRunTour] gate: fresh_auto_start");
+         return true;
+     }
+-    if (last_seen < kTourVersion) {
++    if (last_seen < tour_version()) {
+         spdlog::debug("[FirstRunTour] gate: version_bumped_since_last_seen "
+                       "(last_seen={}, current={})",
+-                      last_seen, kTourVersion);
++                      last_seen, tour_version());
+         return true;
+     }
+     spdlog::debug("[FirstRunTour] gate: already_completed_current_version");
+@@ -124,9 +124,9 @@ bool FirstRunTour::should_auto_start() {
+ void FirstRunTour::mark_completed() {
+     auto* cfg = ::helix::Config::get_instance();
+     cfg->set<bool>("/tour/completed", true);
+-    cfg->set<int>("/tour/last_seen_version", kTourVersion);
++    cfg->set<int>("/tour/last_seen_version", tour_version());
+     cfg->save();
+-    spdlog::debug("[FirstRunTour] Marked completed (version={})", kTourVersion);
++    spdlog::debug("[FirstRunTour] Marked completed (version={})", tour_version());
+ }
+ 
+ void FirstRunTour::maybe_start() {
+diff --git a/src/ui/tour/tour_steps.cpp b/src/ui/tour/tour_steps.cpp
+index 61b4492..7e97179 100644
+--- a/src/ui/tour/tour_steps.cpp
++++ b/src/ui/tour/tour_steps.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "tour_steps.h"
+ 
++#include "kiln_device.h"
+ #include "ams_state.h"
+ #include "system_settings_manager.h"
+ 
+@@ -15,6 +16,10 @@ bool hardware_has_ams() {
+     return AmsState::instance().is_available();
+ }
+ 
++bool kiln_tour() {
++    return kiln::has("filament.ifs");
++}
++
+ // i18n: the literals below are translation keys (the English UI text),
+ // resolved indirectly via lv_tr(step.title_key.c_str()) in tour_overlay.cpp.
+ // They are live keys even though no lv_tr("...") call wraps them here —
+@@ -24,10 +29,10 @@ bool hardware_has_ams() {
+ // "Welcome to HelixScreen" renders RAW in the English UI. Renaming one here
+ // means renaming it in translations/*.yml too.
+ std::vector<TourStep> build_tour_steps(bool has_ams, int seen_version) {
+-#if defined(HELIX_KILN_AD5X)
+-    return build_kiln_tour_steps(has_ams, seen_version,
+-                                 SystemSettingsManager::instance().get_advanced_settings());
+-#endif
++    if (kiln_tour()) {
++        return build_kiln_tour_steps(has_ams, seen_version,
++                                     SystemSettingsManager::instance().get_advanced_settings());
++    }
+     std::vector<TourStep> steps;
+     steps.reserve(11);
+ 
+diff --git a/src/ui/tour/tour_steps_kiln.cpp b/src/ui/tour/tour_steps_kiln.cpp
+index 484409f..605eae9 100644
+--- a/src/ui/tour/tour_steps_kiln.cpp
++++ b/src/ui/tour/tour_steps_kiln.cpp
+@@ -5,7 +5,7 @@
+ // (tour_steps.cpp) points at tiles the AD5X home doesn't have, calls the
+ // IFS an AMS, shows a Print Status sample with steps the AD5X has no use
+ // for, and names an "Advanced" panel with firmware updates; on
+-// HELIX_KILN_AD5X builds build_tour_steps() returns this list instead.
++// a printer with an IFS (kiln_tour()) build_tour_steps() returns this list instead.
+ // Keys are their own English text, as in tour_steps.cpp.
+ 
+ #include "tour_steps.h"
+diff --git a/src/ui/ui_settings_ad5x_ifs_firmware.cpp b/src/ui/ui_settings_ad5x_ifs_firmware.cpp
+index f55f3b9..44c3876 100644
+--- a/src/ui/ui_settings_ad5x_ifs_firmware.cpp
++++ b/src/ui/ui_settings_ad5x_ifs_firmware.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "ui_settings_ad5x_ifs_firmware.h"
+ 
++#include "kiln_device.h"
+ #include "printer_network_state.h"
+ #include "printer_print_state.h"
+ #include "ui_callback_helpers.h"
+@@ -25,15 +26,6 @@ namespace helix::ad5x_ifs_firmware {
+ 
+ namespace {
+ 
+-// The touch screen is the AD5X's own (HELIX_KILN_AD5X, set in
+-// buildroot/package/helixscreen/helixscreen.mk); other builds have no
+-// kiln_os component to ask.
+-#if defined(HELIX_KILN_AD5X)
+-constexpr bool kBuiltIn = true;
+-#else
+-constexpr bool kBuiltIn = false;
+-#endif
+-
+ std::optional<bool> g_built_in_override;
+ 
+ const char* translate(const char* english) {
+@@ -56,7 +48,7 @@ uint32_t g_expect_for = 0;
+ } // namespace
+ 
+ bool built_in() {
+-    return g_built_in_override.value_or(kBuiltIn);
++    return g_built_in_override.value_or(kiln::has("filament.ifs"));
+ }
+ 
+ void set_built_in_for_test(std::optional<bool> value) {
+diff --git a/src/ui/wizard/ui_wizard_calibration.cpp b/src/ui/wizard/ui_wizard_calibration.cpp
+index a88a100..3c3c130 100644
+--- a/src/ui/wizard/ui_wizard_calibration.cpp
++++ b/src/ui/wizard/ui_wizard_calibration.cpp
+@@ -3,9 +3,7 @@
+ 
+ #include "ui_calibration_run_overlay.h"
+ #include "ui_callback_helpers.h"
+-#if defined(HELIX_KILN_CREATOR5)
+ #include "ui_kiln_run_overlay.h"
+-#endif
+ #include "ui_wizard.h"
+ 
+ #include "app_globals.h"
+@@ -22,7 +20,6 @@
+ 
+ namespace helix::wizard {
+ 
+-#if defined(HELIX_KILN_CREATOR5)
+ namespace {
+ /// Kiln's Creator 5: four toolheads
+ bool four_tools() {
+@@ -33,7 +30,6 @@ bool nozzle_bowl() {
+     return four_tools() && get_printer_state().get_discovery().kiln_bowl_ready();
+ }
+ } // namespace
+-#endif
+ 
+ WizardCalibrationStep* get_wizard_calibration_step() {
+     return &helix::lazy_global<WizardCalibrationStep>("WizardCalibrationStep");
+@@ -57,7 +53,6 @@ void WizardCalibrationStep::init_subjects() {
+             ? fmt::format(fmt::runtime(lv_tr("About {} min. You are needed for the first {} min.")),
+                           minutes, hands)
+             : fmt::format(fmt::runtime(lv_tr("About {} min. It runs on its own.")), minutes);
+-#if defined(HELIX_KILN_CREATOR5)
+     if (four_tools() && !nozzle_bowl()) {
+         time = fmt::format(
+             fmt::runtime(lv_tr("Check that all four toolheads are installed and on their docks. "
+@@ -75,7 +70,6 @@ void WizardCalibrationStep::init_subjects() {
+                                "About {} min. You help at the start: the screen shows every step.")),
+             minutes);
+     }
+-#endif
+     if (steps_text_.is_live()) {
+         lv_subject_set_string(&steps_text_, names.c_str());
+         lv_subject_set_string(&time_text_, time.c_str());
+@@ -92,7 +86,6 @@ void WizardCalibrationStep::register_callbacks() {
+         {"on_wizard_calibrate_now",
+          [](lv_event_t*) {
+              spdlog::info("[WizardCalibration] Calibrate now: finishing setup first");
+-#if defined(HELIX_KILN_CREATOR5)
+              if (nozzle_bowl()) {
+                  complete_then([]() {
+                      helix::ui::start_kiln_first_calibration(
+@@ -100,7 +93,6 @@ void WizardCalibrationStep::register_callbacks() {
+                  });
+                  return;
+              }
+-#endif
+              complete_then([]() { helix::ui::get_calibration_run_overlay().open(); });
+          }},
+     });
+diff --git a/src/ui/wizard/ui_wizard_telemetry.cpp b/src/ui/wizard/ui_wizard_telemetry.cpp
+index d4309ac..2699061 100644
+--- a/src/ui/wizard/ui_wizard_telemetry.cpp
++++ b/src/ui/wizard/ui_wizard_telemetry.cpp
+@@ -51,7 +51,7 @@ void WizardTelemetryStep::init_info_text_subject() {
+         "- **Printer type** (kinematics, build volume — NOT your printer name)\n"
+         "- **Print outcomes** (completed vs failed, duration, temps)\n"
+         "- **Crash reports** (stack traces to fix bugs)\n"
+-        "- **Feature usage** (which panels you use, IFS, input shaper, etc.)\n\n"
++        "- **Feature usage** (which panels you use, filament system, input shaper, etc.)\n\n"
+         "## What we NEVER collect\n"
+         "- Your name, location, or IP address\n"
+         "- File names or G-code content\n"
+diff --git a/src/xml_registration.cpp b/src/xml_registration.cpp
+index c30c915..af580c9 100644
+--- a/src/xml_registration.cpp
++++ b/src/xml_registration.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "xml_registration.h"
+ 
++#include "kiln_device.h"
+ #include "ui_ams_current_tool.h"
+ #include "ui_ams_device_operations_overlay.h"
+ #include "ui_ams_device_section_detail_overlay.h"
+@@ -205,7 +206,7 @@ static void on_setting_info_clicked(lv_event_t* e) {
+ }
+ 
+ static bool register_xml(const char* filename) {
+-    std::string path = "A:" + helix::asset_path(std::string("ui_xml/") + filename);
++    std::string path = "A:" + helix::asset_path("ui_xml/" + helix::kiln::xml_file_for_printer(filename));
+     const bool ok = lv_xml_register_component_from_file(path.c_str()) == LV_RESULT_OK;
+     if (!ok) {
+         spdlog::error("[XML Registration] Failed to register: {}", path);
+diff --git a/tests/unit/on_kiln_printer.h b/tests/unit/on_kiln_printer.h
+new file mode 100644
+index 0000000..b406d81
+--- /dev/null
++++ b/tests/unit/on_kiln_printer.h
+@@ -0,0 +1,34 @@
++// Copyright (C) 2026 356C LLC
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include "kiln_device.h"
++
++#include <optional>
++#include <string>
++
++namespace helix::test {
++
++/// Kiln OS's printers as their /etc/kiln/device.json has them, what the screen asks for
++inline constexpr const char* kAd5x = R"({"id": "ad5x",
++  "features": {"filament.ifs": true, "filament.lanes": true, "tool.multi": false},
++  "feature_params": {"filament.lanes": {"count": 4}}})";
++inline constexpr const char* kCreator5 = R"({"id": "creator5",
++  "features": {"filament.ifs": false, "filament.lanes": true, "tool.multi": true, "chamber.door": "runtime"},
++  "feature_params": {"tool.multi": {"count": 4, "kind": "docked_head", "idle_heating": true,
++    "xy_alignment": "alignment_bowl", "nozzle_height": "alignment_bowl"}}})";
++
++/// This printer until the end of the scope
++struct OnKilnPrinter {
++    explicit OnKilnPrinter(const char* json) {
++        kiln::set_device_json_for_test(std::string(json));
++    }
++    ~OnKilnPrinter() {
++        kiln::set_device_json_for_test(std::nullopt);
++    }
++    OnKilnPrinter(const OnKilnPrinter&) = delete;
++    OnKilnPrinter& operator=(const OnKilnPrinter&) = delete;
++};
++
++} // namespace helix::test
+diff --git a/tests/unit/test_calibration_catalog.cpp b/tests/unit/test_calibration_catalog.cpp
+index 9457754..3696c44 100644
+--- a/tests/unit/test_calibration_catalog.cpp
++++ b/tests/unit/test_calibration_catalog.cpp
+@@ -487,7 +487,6 @@ TEST_CASE("the Calibration screen lists its tiles in the catalog's run order",
+         const size_t open = step + 7;
+         tiles.push_back(xml.substr(open, xml.find('"', open) - open));
+     }
+-#if defined(HELIX_KILN_CREATOR5)
+     // Kiln's own runs have a tile and no catalog step.
+     tiles.erase(std::remove_if(tiles.begin(), tiles.end(),
+                                [](const std::string& id) {
+@@ -495,7 +494,6 @@ TEST_CASE("the Calibration screen lists its tiles in the catalog's run order",
+                                           id == "all_heaters";
+                                }),
+                 tiles.end());
+-#endif
+     const auto& ids = all_step_ids();
+     CHECK(tiles == std::vector<std::string>(ids.begin(), ids.end()));
+ }
+diff --git a/tests/unit/test_job_holds_machine.cpp b/tests/unit/test_job_holds_machine.cpp
+index 3a2ebcd..072fde2 100644
+--- a/tests/unit/test_job_holds_machine.cpp
++++ b/tests/unit/test_job_holds_machine.cpp
+@@ -423,8 +423,7 @@ constexpr GuardedFile kGuardedFiles[] = {
+     {"ui_xml/ad5x_nozzle_modal.xml", 2},
+     {"ui_xml/components/ad5x_catalog_row.xml", 1},
+     {"ui_xml/components/ad5x_plugin_row.xml", 3},
+-    {"ui_xml/settings_ad5x_soak_overlay.xml", 1},
+-    // Kiln OS: Purge Location's steps, Move There and Factory move the nozzle
++    {"ui_xml/settings_ad5x_soak_overlay.xml", 1},    // Kiln OS: Purge Location's steps, Move There and Factory move the nozzle
+     // with X and Y homed
+     {"ui_xml/purge_box_overlay.xml", 6},
+ };
+@@ -432,6 +431,14 @@ constexpr GuardedFile kGuardedFiles[] = {
+ /// Control-bearing files that command nothing on the printer. A guard appearing
+ /// in one of these is a stale classification, not a bonus.
+ constexpr const char* kNoMachineControlFiles[] = {
++    // Kiln OS's First print list: its rows open the pages that do the work
++    "ui_xml/components/guide_home_card.xml",
++    "ui_xml/components/guide_step_row.xml",
++    "ui_xml/first_print_overlay.xml",
++    "ui_xml/guide_tip_card.xml",
++    "ui_xml/wizard_experience.xml",
++    // Kiln OS's guided runs: it only answers or stops the run that is going
++    "ui_xml/kiln_run_overlay.xml",
+     "ui_xml/abort_progress_modal.xml",
+     "ui_xml/about_settings_overlay.xml",
+     "ui_xml/advanced_panel.xml",
+@@ -627,6 +634,7 @@ constexpr const char* kNoMachineControlFiles[] = {
+     "ui_xml/components/print_status_job_stats.xml",
+     "ui_xml/components/print_status_preview_card.xml",
+     "ui_xml/components/print_status_printer_tile.xml",
++    "ui_xml/variants/ifs/print_status_printer_tile.xml",
+     "ui_xml/components/print_status_readouts.xml",
+     "ui_xml/components/print_status_tune.xml",
+     "ui_xml/components/print_status_up_next.xml",
+diff --git a/tests/unit/test_kiln_device.cpp b/tests/unit/test_kiln_device.cpp
+new file mode 100644
+index 0000000..74ffd02
+--- /dev/null
++++ b/tests/unit/test_kiln_device.cpp
+@@ -0,0 +1,83 @@
++// Copyright (C) 2026 356C LLC
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++/**
++ * @file test_kiln_device.cpp
++ * @brief One program for every Kiln OS printer: what it is told, and what it
++ *        shows on each
++ */
++
++#include "ams_error.h"
++#include "first_run_tour.h"
++#include "kiln_device.h"
++#include "on_kiln_printer.h"
++#include "tour_steps.h"
++#include "ui_kiln_run_overlay.h"
++#include "ui_settings_ad5x_ifs_firmware.h"
++
++#include "../catch_amalgamated.hpp"
++
++using helix::test::kAd5x;
++using helix::test::kCreator5;
++using helix::test::OnKilnPrinter;
++
++TEST_CASE("kiln_device: what the printer says", "[kiln_device]") {
++    const OnKilnPrinter on(kCreator5);
++    CHECK(helix::kiln::device_id() == "creator5");
++    CHECK(helix::kiln::has("tool.multi"));
++    CHECK_FALSE(helix::kiln::has("filament.ifs"));
++    CHECK(helix::kiln::param("tool.multi", "nozzle_height") == "alignment_bowl");
++    CHECK(helix::kiln::param("tool.multi", "count") == "4");
++    CHECK(helix::kiln::param("tool.multi", "idle_heating") == "true");
++    // Found at start only: Moonraker knows, not this file
++    CHECK_FALSE(helix::kiln::has("chamber.door"));
++    // Not in the description: not there
++    CHECK_FALSE(helix::kiln::has("camera.crosshair"));
++    CHECK(helix::kiln::param("tool.multi", "nonsense").empty());
++    CHECK(helix::kiln::param("camera", "count").empty());
++}
++
++TEST_CASE("kiln_device: no description, or a broken one, is no printer", "[kiln_device]") {
++    for (const char* text : {"", "{", "[]", "42", "{}", R"({"id": 3, "features": [], "feature_params": 1})",
++                             R"({"features": {"filament.ifs": "yes"}, "feature_params": {"tool.multi": 4}})"}) {
++        INFO(text);
++        const OnKilnPrinter on(text);
++        CHECK(helix::kiln::device_id().empty());
++        CHECK_FALSE(helix::kiln::has("filament.ifs"));
++        CHECK(helix::kiln::param("tool.multi", "count").empty());
++    }
++}
++
++TEST_CASE("kiln_device: pages and words for each printer", "[kiln_device]") {
++    const std::string tile = "components/print_status_printer_tile.xml";
++    SECTION("AD5X") {
++        const OnKilnPrinter on(kAd5x);
++        CHECK(helix::tour::kiln_tour());
++        CHECK(helix::tour::tour_version() == helix::tour::kKilnTourVersion);
++        CHECK(helix::kiln::xml_file_for_printer(tile) == "variants/ifs/print_status_printer_tile.xml");
++        CHECK(helix::kiln::xml_file_for_printer("home_panel.xml") == "home_panel.xml");
++        CHECK(helix::kiln::xml_file_is_printers("home_panel.xml"));
++        CHECK_FALSE(helix::kiln::xml_file_is_printers(tile));
++        CHECK(helix::kiln::xml_file_is_printers("variants/ifs/print_status_printer_tile.xml"));
++    }
++    SECTION("Creator 5") {
++        const OnKilnPrinter on(kCreator5);
++        CHECK_FALSE(helix::tour::kiln_tour());
++        CHECK(helix::tour::tour_version() == helix::tour::kTourVersion);
++        CHECK(helix::kiln::xml_file_for_printer(tile) == tile);
++        CHECK(helix::kiln::xml_file_is_printers(tile));
++        CHECK_FALSE(helix::kiln::xml_file_is_printers("variants/ifs/print_status_printer_tile.xml"));
++    }
++    SECTION("not Kiln OS") {
++        const OnKilnPrinter on("{}");
++        CHECK_FALSE(helix::tour::kiln_tour());
++        CHECK(helix::kiln::xml_file_for_printer(tile) == tile);
++    }
++}
++
++TEST_CASE("kiln_device: a temperature with a decimal in the display's unit", "[kiln_device]") {
++    using helix::ui::temperatures_in_display_unit;
++    CHECK(temperatures_in_display_unit("nozzle at 12.3 C").find("12.3") == std::string::npos);
++    CHECK(temperatures_in_display_unit("nozzle at 12.3 C").find("12") != std::string::npos);
++    CHECK(temperatures_in_display_unit("200.0 of 210.4 C").find('.') == std::string::npos);
++}
+diff --git a/tests/unit/test_kiln_run_text.cpp b/tests/unit/test_kiln_run_text.cpp
+index 1d7763c..a8e3c71 100644
+--- a/tests/unit/test_kiln_run_text.cpp
++++ b/tests/unit/test_kiln_run_text.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ #include "action_prompt_manager.h"
++#include "on_kiln_printer.h"
+ #include "kiln_run_text.h"
+ 
+ #include <map>
+@@ -68,6 +69,8 @@ TEST_CASE("the values go into the translated sentence in order", "[kiln_run]") {
+ }
+ 
+ TEST_CASE("only Kiln's own prompts are translated", "[kiln_run]") {
++    // (the guided runs are the tool changers')
++    const helix::test::OnKilnPrinter on(helix::test::kCreator5);
+     helix::PromptData data;
+     data.title = "Start";
+     data.buttons.push_back({"240 C", "MY_MACRO", "", "", false, -1});
+@@ -75,3 +78,13 @@ TEST_CASE("only Kiln's own prompts are translated", "[kiln_run]") {
+     data.buttons[0].gcode = "SETUP_WIZARD_STEP ACTION=answer ANSWER=ok";
+     CHECK(helix::ui::kiln_prompt_translated(data).buttons[0].label != "240 C");
+ }
++
++TEST_CASE("the AD5X's own setup prompts stay as they are", "[kiln_run]") {
++    helix::PromptData data;
++    data.title = "Nozzle size";
++    data.buttons.push_back({});
++    data.buttons.back().label = "240 C";
++    data.buttons.back().gcode = "SETUP_WIZARD_STEP ACTION=abort";
++    const helix::test::OnKilnPrinter on(helix::test::kAd5x);
++    CHECK(helix::ui::kiln_prompt_translated(data).buttons[0].label == "240 C");
++}
+diff --git a/tests/unit/test_kiln_touch_units.cpp b/tests/unit/test_kiln_touch_units.cpp
+index 0c3437c..699a227 100644
+--- a/tests/unit/test_kiln_touch_units.cpp
++++ b/tests/unit/test_kiln_touch_units.cpp
+@@ -12,6 +12,7 @@
+  */
+ 
+ #include "config.h"
++#include "on_kiln_printer.h"
+ #include "touch_calibration_wrapper.h"
+ 
+ #include <string>
+@@ -82,13 +83,15 @@ TEST_CASE("Kiln touch units: tagged on every save on Kiln builds",
+         save_touch_range(range);
+         CHECK_FALSE(cfg->exists("/input/ad5x_touch_units"));
+     }
+-    SECTION("the build's own answer") {
++    SECTION("each printer's own answer") {
+         set_kiln_touch_units_tagged_for_test(std::nullopt);
+-#if defined(HELIX_KILN_AD5X)
+-        CHECK(kiln_touch_units_tagged());
+-#else
+         CHECK_FALSE(kiln_touch_units_tagged());
+-#endif
++        {
++            const helix::test::OnKilnPrinter on(helix::test::kAd5x);
++            CHECK(kiln_touch_units_tagged());
++        }
++        const helix::test::OnKilnPrinter on(helix::test::kCreator5);
++        CHECK_FALSE(kiln_touch_units_tagged());
+     }
+ 
+     set_kiln_touch_units_tagged_for_test(std::nullopt);
+diff --git a/tests/unit/test_persisted_setting.cpp b/tests/unit/test_persisted_setting.cpp
+index 5e1b7eb..3056c82 100644
+--- a/tests/unit/test_persisted_setting.cpp
++++ b/tests/unit/test_persisted_setting.cpp
+@@ -8,6 +8,7 @@
+ // report a change to telemetry.
+ 
+ #include "../../include/settings_manager.h"
++#include "on_kiln_printer.h"
+ #include "../lvgl_test_fixture.h"
+ #include "../test_helpers/config_test_access.h"
+ #include "../test_helpers/sample_checks.h"
+@@ -263,13 +264,7 @@ const std::vector<Row>& rows() {
+          GET(sys().get_advanced_settings), SUBJ(sys().subject_advanced_settings)},
+ 
+         // SettingsManager
+-        // Kiln OS AD5X: Nozzle (2) when settings.json has no choice
+-        {"settings_z_movement_style", Mgr::Settings, true, "z_movement_style", false,
+-#if defined(HELIX_KILN_AD5X)
+-         2,
+-#else
+-         0,
+-#endif
++        {"settings_z_movement_style", Mgr::Settings, true, "z_movement_style", false, 0,
+          0, 2, "z_movement_style", true,
+          [](int v) { sm().set_z_movement_style(static_cast<ZMovementStyle>(v)); },
+          GET(sm().get_z_movement_style), SUBJ(sm().subject_z_movement_style)},
+@@ -555,16 +550,15 @@ TEST_CASE_METHOD(LVGLTestFixture, "Persisted settings: default when the key is a
+     }
+ }
+ 
+-// Kiln OS (issue #108): on the AD5X build the Z buttons follow the nozzle
++// Kiln OS (issue #108): on the AD5X the Z buttons follow the nozzle
+ // until someone chooses; a stored choice, Bed or Auto, stays as it is.
+ TEST_CASE_METHOD(LVGLTestFixture,
+                  "Persisted settings: Z Buttons Move defaults to Nozzle on Kiln OS, a choice stays",
+                  "[persisted_setting][z_movement_style]") {
+-#if defined(HELIX_KILN_AD5X)
+-    constexpr auto expected_default = ZMovementStyle::NOZZLE_MOVES;
+-#else
+-    constexpr auto expected_default = ZMovementStyle::AUTO;
+-#endif
++    const char* printer = GENERATE(helix::test::kAd5x, helix::test::kCreator5);
++    const helix::test::OnKilnPrinter on(printer);
++    const auto expected_default =
++        printer == helix::test::kAd5x ? ZMovementStyle::NOZZLE_MOVES : ZMovementStyle::AUTO;
+     init_all();
+     const std::string path = Config::get_instance()->df() + "z_movement_style";
+ 
+diff --git a/tests/unit/test_print_status_redesign.cpp b/tests/unit/test_print_status_redesign.cpp
+index 5b24c26..a6bd2f6 100644
+--- a/tests/unit/test_print_status_redesign.cpp
++++ b/tests/unit/test_print_status_redesign.cpp
+@@ -21,7 +21,9 @@
+ #include "config.h"
+ #include "core/update_queue.h"
+ #include "helix-xml/src/xml/lv_xml.h"
++#include "helix-xml/src/xml/lv_xml_component.h"
+ #include "led/led_controller.h"
++#include "on_kiln_printer.h"
+ #include "prerendered_images.h"
+ #include "print_start_phase.h"
+ #include "print_start_phase_label.h"
+@@ -145,11 +147,30 @@ std::shared_ptr<void> enable_lane_tray_widget() {
+     return std::shared_ptr<void>(nullptr, [](void*) { AmsState::instance().clear_backends(); });
+ }
+ 
++/// The pages the AD5X has in a version of its own (ui_xml/variants/ifs), until
++/// the end of the scope: the first use after either end reads the file again.
++struct Ad5xPages {
++    helix::test::OnKilnPrinter ad5x{helix::test::kAd5x};
++    Ad5xPages() {
++        forget();
++    }
++    ~Ad5xPages() {
++        forget();
++    }
++    static void forget() {
++        for (const char* name : {"print_status_printer_tile", "print_status_job_checklist"}) {
++            if (lv_xml_component_find_scope(name)) {
++                lv_xml_component_unregister(name);
++            }
++        }
++    }
++};
++
+ /// The panel's own XML built at a screen size, with a tagged printer picture.
+ class TileFixture : public PrintStatusPanelFixture {
+   public:
+-    TileFixture(int32_t screen_w, int32_t screen_h, bool lane_tray = false)
+-        : PrintStatusPanelFixture([screen_w, screen_h, lane_tray]() -> std::shared_ptr<void> {
++    TileFixture(int32_t screen_w, int32_t screen_h, bool lane_tray = false, bool ad5x = false)
++        : PrintStatusPanelFixture([screen_w, screen_h, lane_tray, ad5x]() -> std::shared_ptr<void> {
+               // The chips read the light and tool-badge subjects their owners publish.
+               helix::led::LedController::instance().init(nullptr, nullptr);
+               ToolState::instance().init_subjects(false);
+@@ -158,7 +179,8 @@ class TileFixture : public PrintStatusPanelFixture {
+               // before any panel, as in the app.
+               helix::PrinterImageManager::instance().init_subjects();
+               auto geometry = std::make_shared<helix::test::ScopedGeometry>(screen_w, screen_h);
+-              return std::shared_ptr<void>(geometry.get(), [geometry, filament](void*) {});
++              auto pages = ad5x ? std::make_shared<Ad5xPages>() : nullptr;
++              return std::shared_ptr<void>(geometry.get(), [geometry, filament, pages](void*) {});
+           }) {
+         lv_obj_set_hidden(root_, false);
+         tile_ = lv_obj_find_by_name(root_, "ps_printer_tile");
+@@ -207,6 +229,10 @@ class TileFixture : public PrintStatusPanelFixture {
+ struct Landscape800 : TileFixture {
+     Landscape800() : TileFixture(800, 480) {}
+ };
++/// The same on the AD5X, whose printer tile and checklist are its own pages
++struct Ad5xLandscape800 : TileFixture {
++    Ad5xLandscape800() : TileFixture(800, 480, false, true) {}
++};
+ struct Portrait320 : TileFixture {
+     Portrait320() : TileFixture(320, 480) {}
+ };
+@@ -327,7 +353,7 @@ TEST_CASE_METHOD(Landscape800, "every locale's step names reach the checklist wh
+ 
+ // Kiln OS (AD5X): the running step reads as the printer's own status line
+ // (patch 0067, which replaced patch 0062's separate line above the list).
+-TEST_CASE_METHOD(Landscape800, "kiln ad5x: the running step shows the printer's words",
++TEST_CASE_METHOD(Ad5xLandscape800, "kiln ad5x: the running step shows the printer's words",
+                  "[print_status][kiln][ad5x]") {
+     tiles().set_checklist_source([]() -> std::optional<PreprintChecklistInput> {
+         PreprintChecklistInput in;
+@@ -2382,7 +2408,9 @@ struct Ad5xTile800 : PrintStatusPanelFixture {
+               ToolState::instance().init_subjects(false);
+               helix::PrinterImageManager::instance().init_subjects();
+               AmsState::instance().init_subjects(true);
+-              return std::make_shared<helix::test::ScopedGeometry>(800, 480);
++              auto geometry = std::make_shared<helix::test::ScopedGeometry>(800, 480);
++              auto pages = std::make_shared<Ad5xPages>();
++              return std::shared_ptr<void>(geometry.get(), [geometry, pages](void*) {});
+           }) {
+         lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);
+         settle();
+diff --git a/translations/ru.yml b/translations/ru.yml
+index 5254907..f78c049 100644
+--- a/translations/ru.yml
++++ b/translations/ru.yml
+@@ -350,10 +350,10 @@ translations:
+   AFC retracts filament from the toolhead at end of print: AFC выгружает филамент из печатающей головки по завершении печати
+   ALL DEVICES: ВСЕ УСТРОЙСТВА
+   ALL HARDWARE: 'ВСЁ ОБОРУДОВАНИЕ'
+-  AMS: IFS
+-  'AMS Active: ': 'IFS активен: '
+-  AMS is busy: IFS занят
+-  AMS/MMU system not detected: 'Система IFS/MMU не обнаружена'
++  AMS: AMS
++  'AMS Active: ': 'AMS активен: '
++  AMS is busy: AMS занят
++  AMS/MMU system not detected: 'Система AMS/MMU не обнаружена'
+   API Key: 'API-ключ'
+   API Key (if Moonraker requires a login): 'API-ключ (если Moonraker требует входа)'
+   API not available: API недоступен
+@@ -486,7 +486,7 @@ translations:
+   Always show Android navigation bar instead of using gestures: Всегда показывать панель навигации Android вместо жестов
+   'Amber: the reading disagrees with where the filament should be.': 'Янтарный: показание не совпадает с ожидаемым положением филамента.'
+   Ambient Transfer: Теплообмен с окружающей средой
+-  AmsIdentify: Определить IFS
++  AmsIdentify: Определение AMS
+   An earlier install is still finishing...: 'Предыдущая установка ещё завершается...'
+   An API key is 32 characters, each 0-9 or a-f.: 'API-ключ состоит из 32 символов, каждый 0-9 или a-f.'
+   An M112 emergency stop from the console, a macro or the slicer shut the printer down.: Аварийная остановка M112 из консоли, макроса или слайсера выключила принтер.
+@@ -3803,7 +3803,7 @@ translations:
+   Nixie Clock: 'Часы на газоразрядных лампах'
+   'No': Нет
+   No ACE unit was found.: "Блок ACE не найден."
+-  No AMS Detected: 'IFS не обнаружен'
++  No AMS Detected: 'AMS не обнаружен'
+   No API connection: Нет соединения с API
+   No Bluetooth printer selected — pick one in settings: Bluetooth-принтер не выбран — выберите его в настройках
+   No Bluetooth printers found: Bluetooth-принтеры не найдены
+@@ -6377,7 +6377,7 @@ translations:
+   : "Карта инструментов на принтере изменилась после открытия. «Применить» заменит её вашей. «Перезагрузить» начнёт заново с карты принтера."
+   The toolhead drives into the cutter to find its position: "Печатающая головка упирается в резак, чтобы найти его положение"
+   The toolhead drives into the cutter. Unload the filament first.: "Печатающая головка упирается в резак. Сначала выгрузите филамент."
+-  The toolhead has filament but no AMS slot reports it loaded. Pull it out manually before printing. Start anyway?: В печатающей головке есть филамент, но ни один слот IFS не сообщает о его загрузке. Извлеките его вручную перед печатью. Всё равно начать?
++  The toolhead has filament but no AMS slot reports it loaded. Pull it out manually before printing. Start anyway?: В печатающей головке есть филамент, но ни один слот AMS не сообщает о его загрузке. Извлеките его вручную перед печатью. Всё равно начать?
+   'The toolhead has filament but no AMS slot reports it loaded. The printer may refuse to load a slot until it is cleared. Start anyway?': 'В печатающей головке есть филамент, но ни один слот IFS не сообщает о его загрузке. Принтер может отказаться загружать слот, пока она не будет очищена. Всё равно начать?'
+   ? The toolhead homes if it needs to, runs the belts once around, and parks where the belts are measured. Its motors stay on, so each belt rings on its own span. Hands off.
+   : 'Голова при необходимости паркуется в ноль, прогоняет ремни один круг и встаёт туда, где ремни измеряются. Моторы остаются включёнными, поэтому каждый ремень звучит на своём участке. Не трогайте принтер.'
+diff --git a/ui_xml/components/print_status_job_checklist.xml b/ui_xml/components/print_status_job_checklist.xml
+index 322750b..0404ecc 100644
+--- a/ui_xml/components/print_status_job_checklist.xml
++++ b/ui_xml/components/print_status_job_checklist.xml
+@@ -9,9 +9,7 @@
+      step large, its countdown and a dot per step instead.
+      A file with no thumbnail of its own shows the toolpath instead: once the
+      viewer is up the list turns see-through, and each line of text sits on
+-     its own pill so it stays readable over the model. Kiln OS (AD5X):
+-     the current step's name is the printer's own status line ("Heat soak
+-     1:53", "Checking Z"), which this tile covers while the print starts. -->
++     its own pill so it stays readable over the model. -->
+ <component>
+   <styles>
+     <style name="step_done" text_color="#success"/>
+@@ -63,6 +61,13 @@
+           <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
+         </text_small>
+       </lv_obj>
++      <!-- Kiln OS (AD5X): the printer's own status line (M117), e.g.
++           "Heat soak 1:53", "Checking Z", "Meshing print area"; this list
++           covers the card's M117 row while the print starts. -->
++      <text_small name="ps_checklist_message"
++                  width="100%" bind_text="display_message" style_text_color="#warning" long_mode="dots" hidden="true">
++        <bind_flag_if_eq subject="display_message_visible" flag="hidden" ref_value="0"/>
++      </text_small>
+       <repeat count="8">
+         <lv_obj name="ps_step_row_${i}"
+                 width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
+@@ -124,6 +129,10 @@
+       <text_small name="ps_checklist_current_time" bind_text="ps_step_current_time" style_text_color="#warning">
+         <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
+       </text_small>
++      <text_small name="ps_checklist_compact_message"
++                  width="100%" bind_text="display_message" style_text_color="#text_muted" long_mode="dots" hidden="true">
++        <bind_flag_if_eq subject="display_message_visible" flag="hidden" ref_value="0"/>
++      </text_small>
+       <lv_obj name="ps_checklist_dots"
+               width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
+               style_pad_gap="#space_xs" scrollable="false">
+diff --git a/ui_xml/components/print_status_printer_tile.xml b/ui_xml/components/print_status_printer_tile.xml
+index 1ed8f4e..d8aad1b 100644
+--- a/ui_xml/components/print_status_printer_tile.xml
++++ b/ui_xml/components/print_status_printer_tile.xml
+@@ -1,247 +1,160 @@
+ <?xml version="1.0"?>
+ <!-- Copyright (C) 2026 356C LLC -->
+ <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+-<!-- Print status printer tile, Kiln OS: no printer picture. Stat tiles two to
+-     a row (nozzle and bed, part fan and speed/flow, chamber when it reads),
+-     then the IFS: a colour swatch per slot with its number, material and what
+-     is left, the loaded slot ringed, an empty slot dimmed, and during a swap,
+-     load or unload a line saying what the IFS is doing (the loaded filament
+-     is also in the strip below). Stacked (ps_arrangement 1): no captions.
+-     With no ps_printer_area in the tree, PrintStatusTiles publishes the
+-     ps_chip_* subjects without a callout layout (fans without their label,
+-     as each stat has its caption).
+-     ps_chip_<key>_tone: 0 Normal, 1 Active, 2 Warn, 3 Dim.
+-     ams_slot_<n>_status: 1 Empty. ams_slot_<n>_color is 0xRRGGBB. -->
++<!-- Print status printer tile: the printer picture with a chip per heater, fan,
++     the light, speed/flow and the other heads of a multi-head printer. PrintStatusTiles measures the chips and the
++     shared CalloutPresenter positions the image, chips, lines and glows inside
++     ps_printer_area's content box; everything else is bound here.
++     ps_callout_mode: 0 ImageOnly, 1 Pinned (compact chips on the picture),
++     2 Docked (untagged image, no lines or glows), 3 BothSides, 4 OneSide,
++     5 Staggered (compact chips at the side edges, over the picture's edge),
++     6 RowBelow (the chips leave for ps_chip_row under both tiles).
++     A glow is strong while its chip's tone is Active (a heater climbing, a fan
++     spinning, the light on) and soft otherwise; ps_glow_<key> 0 hides it. The bed
++     and chamber glow by how hot they are instead (heat_glow). -->
+ <component>
+-  <styles>
+-    <!-- Sizes and flow are attributes on each object: a style's size loses to
+-         the object's own default, and a growing flex item is ignored when a
+-         row wraps. -->
+-    <style name="stat"
+-           pad_hor="#space_sm" pad_ver="#space_xs" pad_row="0" radius="#border_radius" bg_color="#text_muted"
+-           bg_opa="10%" border_width="0"/>
+-    <style name="stat_active" bg_color="#danger" bg_opa="14%" border_side="left" border_width="3" border_color="#danger"/>
+-    <style name="stat_fan_active" bg_color="#info" bg_opa="14%" border_side="left" border_width="3" border_color="#info"/>
+-    <style name="stat_warn" bg_color="#warning" bg_opa="18%" border_side="left" border_width="3" border_color="#warning"/>
+-    <style name="stat_compact" min_height="#touch_target_min"/>
+-    <style name="icon_hot" text_color="#danger"/>
+-    <style name="icon_cool" text_color="#info"/>
+-    <style name="plain_row"
+-           layout="flex" flex_flow="row" flex_cross_place="center" pad_all="0" pad_column="#space_xxs" bg_opa="0"
+-           border_width="0"/>
+-    <style name="value" text_font="#font_body_bold" text_color="#text"/>
+-    <style name="swatch"
+-           radius="#border_radius" bg_opa="100%" border_width="1" border_color="#text_muted" border_opa="40%"/>
+-    <style name="swatch_loaded" border_width="3" border_color="#text" border_opa="100%"/>
+-    <style name="swatch_empty" bg_opa="12%" border_opa="25%"/>
+-  </styles>
+-  <view extends="ui_card"
+-        style_pad_all="#space_md" style_radius="#border_radius" style_clip_corner="true" flex_flow="column"
+-        style_pad_row="#space_sm" scrollable="false">
+-    <!-- A stat that is not shown (a cold heater, no part fan) gives its room up. -->
+-    <lv_obj name="kiln_ps_stats"
+-            width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0"
+-            flex_flow="row_wrap" style_pad_gap="#space_sm" scrollable="false">
+-      <lv_obj name="kiln_ps_stat_nozzle"
+-              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
+-        <style name="stat"/>
+-        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
+-        <bind_style_if_eq name="stat_active" subject="ps_chip_nozzle_tone" ref_value="1"/>
+-        <bind_style_if_eq name="stat_warn" subject="ps_chip_nozzle_tone" ref_value="2"/>
+-        <bind_flag_if_eq subject="ps_chip_nozzle_shown" flag="hidden" ref_value="0"/>
+-        <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
+-        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-          <style name="plain_row"/>
+-          <icon src="heater" size="xs" variant="muted" clickable="false">
+-            <bind_style_if_eq name="icon_hot" subject="ps_chip_nozzle_tone" ref_value="1"/>
++  <view extends="ui_card" style_pad_all="0" style_radius="#border_radius" style_clip_corner="true" scrollable="false">
++    <lv_obj name="ps_printer_area"
++            width="100%" height="100%" style_pad_all="#space_sm" style_bg_opa="0" style_border_width="0"
++            scrollable="false">
++      <lv_image name="ps_printer_image" width="100%" height="100%" bind_src="ps_printer_image_src" inner_align="contain"/>
++      <lv_obj name="ps_callout_layer"
++              width="100%" height="100%" style_pad_all="0" style_bg_opa="0" style_border_width="0" scrollable="false"
++              clickable="false" ignore_layout="true">
++        <bind_flag_if_eq subject="ps_callout_mode" flag="hidden" ref_value="0"/>
++        <!-- PrintStatusTiles paints the nozzle's glow from the heat state. -->
++        <region_glow name="ps_glow_nozzle" tone_subject="ps_chip_nozzle_tone" shown_subject="ps_glow_nozzle"/>
++        <!-- ps_glow_bed is the plate's heat level: 0 hidden, 1 warm, 2 hot, 3 very hot. -->
++        <heat_glow name="ps_glow_bed" level_subject="ps_glow_bed" hidden_when="ps_glow_bed eq 0"/>
++        <!-- Likewise the chamber's air: its level, drawn across the enclosure's windows. -->
++        <heat_glow name="ps_glow_chamber"
++                   color="#danger" level_subject="ps_glow_chamber" hidden_when="ps_glow_chamber eq 0"/>
++        <region_glow name="ps_glow_part_fan"
++                     color="#info" tone_subject="ps_chip_part_fan_tone" shown_subject="ps_glow_part_fan"/>
++        <region_glow name="ps_glow_hotend_fan"
++                     color="#info" tone_subject="ps_chip_hotend_fan_tone" shown_subject="ps_glow_hotend_fan"/>
++        <region_glow name="ps_glow_aux_fan"
++                     color="#info" tone_subject="ps_chip_aux_fan_tone" shown_subject="ps_glow_aux_fan"/>
++        <region_glow name="ps_glow_light"
++                     color="#warning" tone_subject="ps_chip_light_tone" shown_subject="ps_glow_light"/>
++        <region_glow name="ps_glow_speed_flow"
++                     color="#warning" tone_subject="ps_chip_speed_flow_tone" shown_subject="ps_glow_speed_flow"/>
++        <chip_leader_line name="ps_line_nozzle" line_subject="ps_line_nozzle" shown_subject="ps_chip_nozzle_shown"/>
++        <chip_leader_line name="ps_line_bed" line_subject="ps_line_bed" shown_subject="ps_chip_bed_shown"/>
++        <chip_leader_line name="ps_line_chamber" line_subject="ps_line_chamber" shown_subject="ps_chip_chamber_shown"/>
++        <chip_leader_line name="ps_line_part_fan" line_subject="ps_line_part_fan" shown_subject="ps_chip_part_fan_shown"/>
++        <chip_leader_line name="ps_line_hotend_fan"
++                          line_subject="ps_line_hotend_fan" shown_subject="ps_chip_hotend_fan_shown"/>
++        <chip_leader_line name="ps_line_aux_fan" line_subject="ps_line_aux_fan" shown_subject="ps_chip_aux_fan_shown"/>
++        <chip_leader_line name="ps_line_light" line_subject="ps_line_light" shown_subject="ps_chip_light_shown"/>
++        <chip_leader_line name="ps_line_speed_flow"
++                          line_subject="ps_line_speed_flow" shown_subject="ps_chip_speed_flow_shown"/>
++        <activity_chip name="ps_chip_nozzle"
++                       text_subject="ps_chip_nozzle_text" shown_subject="ps_chip_nozzle_shown"
++                       compact_subject="ps_callout_mode" tone_subject="ps_chip_nozzle_tone"
++                       progress_subject="ps_chip_nozzle_progress" state_subject="ps_chip_nozzle_state">
++          <bind_flag_if cond="ps_chip_nozzle_shown eq 0 or ps_toolhead_merged eq 1" flag="hidden"/>
++          <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
++          <!-- The chip text carries the tool badge, so the icon stays bare. -->
++          <nozzle_icon size="xs" badge_subject="">
++            <bind_flag_if cond="ps_callout_mode eq 1 or ps_callout_mode eq 5" flag="hidden"/>
++          </nozzle_icon>
++        </activity_chip>
++        <activity_chip name="ps_chip_bed"
++                       text_subject="ps_chip_bed_text" shown_subject="ps_chip_bed_shown"
++                       compact_subject="ps_callout_mode" tone_subject="ps_chip_bed_tone"
++                       progress_subject="ps_chip_bed_progress" state_subject="ps_chip_bed_state">
++          <bind_flag_if cond="ps_chip_bed_shown eq 0" flag="hidden"/>
++          <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
++          <heater_icon src="radiator" glyph_name="bed_icon_glyph" size="xs">
++            <bind_flag_if cond="ps_callout_mode eq 1 or ps_callout_mode eq 5" flag="hidden"/>
++          </heater_icon>
++        </activity_chip>
++        <activity_chip name="ps_chip_chamber"
++                       text_subject="ps_chip_chamber_text" shown_subject="ps_chip_chamber_shown"
++                       compact_subject="ps_callout_mode" tone_subject="ps_chip_chamber_tone"
++                       progress_subject="ps_chip_chamber_progress" state_subject="ps_chip_chamber_state">
++          <bind_flag_if cond="ps_chip_chamber_shown eq 0" flag="hidden"/>
++          <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
++          <heater_icon src="fridge_industrial" glyph_name="chamber_icon_glyph" size="xs">
++            <bind_flag_if cond="ps_callout_mode eq 1 or ps_callout_mode eq 5" flag="hidden"/>
++          </heater_icon>
++        </activity_chip>
++        <activity_chip name="ps_chip_part_fan"
++                       text_subject="ps_chip_part_fan_text" shown_subject="ps_chip_part_fan_shown"
++                       compact_subject="ps_callout_mode" tone_subject="ps_chip_part_fan_tone"
++                       progress_subject="ps_chip_part_fan_progress">
++          <bind_flag_if cond="ps_chip_part_fan_shown eq 0 or ps_toolhead_merged eq 1" flag="hidden"/>
++          <event_cb trigger="clicked" callback="on_print_status_fans_clicked"/>
++          <icon src="fan" size="xs">
++            <bind_flag_if cond="ps_callout_mode eq 1 or ps_callout_mode eq 5" flag="hidden"/>
+           </icon>
+-          <text_small text="Nozzle" style_text_color="#text_muted" clickable="false">
+-            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
+-          </text_small>
+-        </lv_obj>
+-        <text_body bind_text="ps_chip_nozzle_text" long_mode="dots" width="100%" clickable="false">
+-          <style name="value"/>
+-        </text_body>
+-      </lv_obj>
+-      <lv_obj name="kiln_ps_stat_bed"
+-              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
+-        <style name="stat"/>
+-        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
+-        <bind_style_if_eq name="stat_active" subject="ps_chip_bed_tone" ref_value="1"/>
+-        <bind_style_if_eq name="stat_warn" subject="ps_chip_bed_tone" ref_value="2"/>
+-        <bind_flag_if_eq subject="ps_chip_bed_shown" flag="hidden" ref_value="0"/>
+-        <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
+-        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-          <style name="plain_row"/>
+-          <icon src="radiator" size="xs" variant="muted" clickable="false">
+-            <bind_style_if_eq name="icon_hot" subject="ps_chip_bed_tone" ref_value="1"/>
++        </activity_chip>
++        <activity_chip name="ps_chip_hotend_fan"
++                       text_subject="ps_chip_hotend_fan_text" shown_subject="ps_chip_hotend_fan_shown"
++                       compact_subject="ps_callout_mode" tone_subject="ps_chip_hotend_fan_tone"
++                       progress_subject="ps_chip_hotend_fan_progress">
++          <bind_flag_if cond="ps_chip_hotend_fan_shown eq 0" flag="hidden"/>
++          <event_cb trigger="clicked" callback="on_print_status_fans_clicked"/>
++          <icon src="fan" size="xs">
++            <bind_flag_if cond="ps_callout_mode eq 1 or ps_callout_mode eq 5" flag="hidden"/>
+           </icon>
+-          <text_small text="Bed" style_text_color="#text_muted" clickable="false">
+-            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
+-          </text_small>
+-        </lv_obj>
+-        <text_body bind_text="ps_chip_bed_text" long_mode="dots" width="100%" clickable="false">
+-          <style name="value"/>
+-        </text_body>
+-      </lv_obj>
+-      <lv_obj name="kiln_ps_stat_fan"
+-              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
+-        <style name="stat"/>
+-        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
+-        <bind_style_if_eq name="stat_fan_active" subject="ps_chip_part_fan_tone" ref_value="1"/>
+-        <bind_flag_if_eq subject="ps_chip_part_fan_shown" flag="hidden" ref_value="0"/>
+-        <event_cb trigger="clicked" callback="on_print_status_fans_clicked"/>
+-        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-          <style name="plain_row"/>
+-          <icon src="fan" size="xs" variant="muted" clickable="false">
+-            <bind_style_if_eq name="icon_cool" subject="ps_chip_part_fan_tone" ref_value="1"/>
++        </activity_chip>
++        <activity_chip name="ps_chip_aux_fan"
++                       text_subject="ps_chip_aux_fan_text" shown_subject="ps_chip_aux_fan_shown"
++                       compact_subject="ps_callout_mode" tone_subject="ps_chip_aux_fan_tone"
++                       progress_subject="ps_chip_aux_fan_progress">
++          <bind_flag_if cond="ps_chip_aux_fan_shown eq 0" flag="hidden"/>
++          <event_cb trigger="clicked" callback="on_print_status_fans_clicked"/>
++          <icon src="fan" size="xs">
++            <bind_flag_if cond="ps_callout_mode eq 1 or ps_callout_mode eq 5" flag="hidden"/>
+           </icon>
+-          <text_small text="Part Fan" style_text_color="#text_muted" clickable="false">
+-            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
+-          </text_small>
+-        </lv_obj>
+-        <text_body bind_text="ps_chip_part_fan_text" long_mode="dots" width="100%" clickable="false">
+-          <style name="value"/>
+-        </text_body>
+-      </lv_obj>
+-      <lv_obj name="kiln_ps_stat_speed"
+-              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
+-        <style name="stat"/>
+-        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
+-        <bind_style_if_eq name="stat_warn" subject="ps_chip_speed_flow_tone" ref_value="2"/>
+-        <bind_flag_if_eq subject="ps_chip_speed_flow_shown" flag="hidden" ref_value="0"/>
+-        <event_cb trigger="clicked" callback="on_print_status_tune"/>
+-        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-          <style name="plain_row"/>
+-          <icon src="speed" size="xs" variant="muted" clickable="false"/>
+-          <text_small text="Speed" style_text_color="#text_muted" clickable="false">
+-            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
+-          </text_small>
+-        </lv_obj>
+-        <!-- Two lines: the live speed, then the volumetric flow. -->
+-        <text_body bind_text="ps_chip_speed_flow_text" width="100%" clickable="false">
+-          <style name="value"/>
+-        </text_body>
+-      </lv_obj>
+-      <lv_obj name="kiln_ps_stat_chamber"
+-              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
+-        <style name="stat"/>
+-        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
+-        <bind_style_if_eq name="stat_active" subject="ps_chip_chamber_tone" ref_value="1"/>
+-        <bind_style_if_eq name="stat_warn" subject="ps_chip_chamber_tone" ref_value="2"/>
+-        <bind_flag_if_eq subject="ps_chip_chamber_shown" flag="hidden" ref_value="0"/>
+-        <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
+-        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-          <style name="plain_row"/>
+-          <icon src="fridge_industrial" size="xs" variant="muted" clickable="false">
+-            <bind_style_if_eq name="icon_hot" subject="ps_chip_chamber_tone" ref_value="1"/>
++        </activity_chip>
++        <lv_obj name="ps_chip_light" width="content" height="content" scrollable="false" clickable="true">
++          <style name="styles.activity_chip"/>
++          <bind_flag_if_eq subject="ps_chip_light_shown" flag="hidden" ref_value="0"/>
++          <bind_state_if_eq subject="led_command_in_flight" state="disabled" ref_value="1"/>
++          <event_cb trigger="clicked" callback="on_print_status_light"/>
++          <icon name="ps_chip_light_lit" src="lightbulb_on" size="xs" variant="warning">
++            <bind_flag_if_not_eq subject="ps_chip_light_tone" flag="hidden" ref_value="1"/>
++          </icon>
++          <icon name="ps_chip_light_dark" src="lightbulb_outline" size="xs" variant="muted">
++            <bind_flag_if_eq subject="ps_chip_light_tone" flag="hidden" ref_value="1"/>
+           </icon>
+-          <text_small text="Chamber" style_text_color="#text_muted" clickable="false">
+-            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
+-          </text_small>
+-        </lv_obj>
+-        <text_body bind_text="ps_chip_chamber_text" long_mode="dots" width="100%" clickable="false">
+-          <style name="value"/>
+-        </text_body>
+-      </lv_obj>
+-    </lv_obj>
+-    <!-- IFS: hidden on a printer without a filament system. -->
+-    <lv_obj name="kiln_ps_ifs"
+-            width="100%" height="1" flex_grow="1" style_pad_all="#space_sm" style_pad_row="#space_xs"
+-            style_radius="#border_radius" style_bg_color="#text_muted" style_bg_opa="10%" style_border_width="0"
+-            flex_flow="column" scrollable="false">
+-      <bind_flag_if_eq subject="ams_slot_count" flag="hidden" ref_value="0"/>
+-      <!-- What the IFS is doing during a swap, a load or an unload. -->
+-      <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-        <style name="plain_row"/>
+-        <bind_flag_if_eq subject="ams_action" flag="hidden" ref_value="0"/>
+-        <icon src="filament" size="xs" variant="primary"/>
+-        <text_small bind_text="ams_action_detail"
+-                    flex_grow="1" width="1" long_mode="dots" style_text_color="#text"/>
+-      </lv_obj>
+-      <lv_obj name="kiln_ps_slots"
+-              width="100%" height="1" flex_grow="1" flex_flow="row" style_pad_all="0" style_pad_column="#space_sm"
+-              style_bg_opa="0" style_border_width="0" scrollable="false">
+-        <lv_obj name="kiln_ps_slot_1"
+-                width="1" height="100%" flex_grow="1" flex_flow="column" style_pad_all="0" style_pad_row="#space_xxs"
+-                style_bg_opa="0" style_border_width="0" scrollable="false" clickable="false">
+-          <bind_flag_if_le subject="ams_slot_count" flag="hidden" ref_value="0"/>
+-          <lv_obj width="100%" height="1" flex_grow="1" scrollable="false" clickable="false">
+-            <style name="swatch"/>
+-            <bind_style_prop prop="bg_color" subject="ams_slot_0_color"/>
+-            <bind_style_if_eq name="swatch_empty" subject="ams_slot_0_status" ref_value="1"/>
+-            <bind_style_if_eq name="swatch_loaded" subject="ams_slot_0_active_loaded" ref_value="1"/>
+-          </lv_obj>
+-          <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-            <style name="plain_row"/>
+-            <text_small text="1" style_text_font="#font_body_bold" style_text_color="#text"/>
+-            <text_small bind_text="ams_slot_0_material"
+-                        flex_grow="1" width="1" long_mode="dots" style_text_color="#text_muted"/>
+-          </lv_obj>
+-          <text_tiny bind_text="ams_slot_0_remaining" width="100%" long_mode="dots" style_text_color="#text_muted"/>
+-        </lv_obj>
+-        <lv_obj name="kiln_ps_slot_2"
+-                width="1" height="100%" flex_grow="1" flex_flow="column" style_pad_all="0" style_pad_row="#space_xxs"
+-                style_bg_opa="0" style_border_width="0" scrollable="false" clickable="false">
+-          <bind_flag_if_le subject="ams_slot_count" flag="hidden" ref_value="1"/>
+-          <lv_obj width="100%" height="1" flex_grow="1" scrollable="false" clickable="false">
+-            <style name="swatch"/>
+-            <bind_style_prop prop="bg_color" subject="ams_slot_1_color"/>
+-            <bind_style_if_eq name="swatch_empty" subject="ams_slot_1_status" ref_value="1"/>
+-            <bind_style_if_eq name="swatch_loaded" subject="ams_slot_1_active_loaded" ref_value="1"/>
+-          </lv_obj>
+-          <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-            <style name="plain_row"/>
+-            <text_small text="2" style_text_font="#font_body_bold" style_text_color="#text"/>
+-            <text_small bind_text="ams_slot_1_material"
+-                        flex_grow="1" width="1" long_mode="dots" style_text_color="#text_muted"/>
+-          </lv_obj>
+-          <text_tiny bind_text="ams_slot_1_remaining" width="100%" long_mode="dots" style_text_color="#text_muted"/>
+-        </lv_obj>
+-        <lv_obj name="kiln_ps_slot_3"
+-                width="1" height="100%" flex_grow="1" flex_flow="column" style_pad_all="0" style_pad_row="#space_xxs"
+-                style_bg_opa="0" style_border_width="0" scrollable="false" clickable="false">
+-          <bind_flag_if_le subject="ams_slot_count" flag="hidden" ref_value="2"/>
+-          <lv_obj width="100%" height="1" flex_grow="1" scrollable="false" clickable="false">
+-            <style name="swatch"/>
+-            <bind_style_prop prop="bg_color" subject="ams_slot_2_color"/>
+-            <bind_style_if_eq name="swatch_empty" subject="ams_slot_2_status" ref_value="1"/>
+-            <bind_style_if_eq name="swatch_loaded" subject="ams_slot_2_active_loaded" ref_value="1"/>
+-          </lv_obj>
+-          <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-            <style name="plain_row"/>
+-            <text_small text="3" style_text_font="#font_body_bold" style_text_color="#text"/>
+-            <text_small bind_text="ams_slot_2_material"
+-                        flex_grow="1" width="1" long_mode="dots" style_text_color="#text_muted"/>
+-          </lv_obj>
+-          <text_tiny bind_text="ams_slot_2_remaining" width="100%" long_mode="dots" style_text_color="#text_muted"/>
+-        </lv_obj>
+-        <lv_obj name="kiln_ps_slot_4"
+-                width="1" height="100%" flex_grow="1" flex_flow="column" style_pad_all="0" style_pad_row="#space_xxs"
+-                style_bg_opa="0" style_border_width="0" scrollable="false" clickable="false">
+-          <bind_flag_if_le subject="ams_slot_count" flag="hidden" ref_value="3"/>
+-          <lv_obj width="100%" height="1" flex_grow="1" scrollable="false" clickable="false">
+-            <style name="swatch"/>
+-            <bind_style_prop prop="bg_color" subject="ams_slot_3_color"/>
+-            <bind_style_if_eq name="swatch_empty" subject="ams_slot_3_status" ref_value="1"/>
+-            <bind_style_if_eq name="swatch_loaded" subject="ams_slot_3_active_loaded" ref_value="1"/>
+-          </lv_obj>
+-          <lv_obj width="100%" height="content" clickable="false" scrollable="false">
+-            <style name="plain_row"/>
+-            <text_small text="4" style_text_font="#font_body_bold" style_text_color="#text"/>
+-            <text_small bind_text="ams_slot_3_material"
+-                        flex_grow="1" width="1" long_mode="dots" style_text_color="#text_muted"/>
+-          </lv_obj>
+-          <text_tiny bind_text="ams_slot_3_remaining" width="100%" long_mode="dots" style_text_color="#text_muted"/>
+         </lv_obj>
++        <activity_chip name="ps_chip_speed_flow"
++                       text_subject="ps_chip_speed_flow_text" shown_subject="ps_chip_speed_flow_shown"
++                       compact_subject="ps_callout_mode" tone_subject="ps_chip_speed_flow_tone"
++                       progress_subject="ps_chip_speed_flow_progress" max_lines="2">
++          <bind_flag_if cond="ps_chip_speed_flow_shown eq 0" flag="hidden"/>
++          <event_cb trigger="clicked" callback="on_print_status_tune"/>
++          <!-- The pill lays out row_reverse: the speed icon reads before the chip's text. -->
++          <icon src="speed" size="xs">
++            <bind_flag_if cond="ps_callout_mode eq 1 or ps_callout_mode eq 5" flag="hidden"/>
++          </icon>
++        </activity_chip>
++        <!-- Every head but the printing one. No tagged point, so no line or glow. -->
++        <activity_chip name="ps_chip_other_tools"
++                       text_subject="ps_chip_other_tools_text" shown_subject="ps_chip_other_tools_shown"
++                       compact_subject="ps_callout_mode" tone_subject="ps_chip_other_tools_tone"
++                       progress_subject="ps_chip_other_tools_progress">
++          <bind_flag_if cond="ps_chip_other_tools_shown eq 0" flag="hidden"/>
++          <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
++          <icon name="chip_glyph" src="heater" size="xs">
++            <bind_flag_if cond="ps_callout_mode eq 1 or ps_callout_mode eq 5" flag="hidden"/>
++          </icon>
++        </activity_chip>
++        <activity_chip name="ps_chip_toolhead"
++                       text_subject="ps_chip_toolhead_text" compact_subject="ps_callout_mode"
++                       tone_subject="ps_chip_nozzle_tone" progress_subject="ps_chip_nozzle_progress"
++                       state_subject="ps_chip_nozzle_state">
++          <bind_flag_if_eq subject="ps_toolhead_merged" flag="hidden" ref_value="0"/>
++          <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
++        </activity_chip>
+       </lv_obj>
+     </lv_obj>
+-    <!-- Room left over on a printer without an IFS. -->
+-    <lv_obj width="100%" height="1" flex_grow="1" style_bg_opa="0" style_border_width="0" clickable="false">
+-      <bind_flag_if_not_eq subject="ams_slot_count" flag="hidden" ref_value="0"/>
+-    </lv_obj>
+     <!-- A chamber heater fault, an offline heater or a refused target. Rides
+-         over the top of the card and hides itself while the heater is healthy. -->
++         over the top of the picture and hides itself while the heater is healthy. -->
+     <lv_obj name="chamber_fault_banner_slot"
+             width="100%" height="content" ignore_layout="true" align="top_mid" style_pad_all="#space_xs"
+             style_border_width="0" style_bg_opa="0" scrollable="false">
+diff --git a/ui_xml/variants/ifs/print_status_job_checklist.xml b/ui_xml/variants/ifs/print_status_job_checklist.xml
+new file mode 100644
+index 0000000..322750b
+--- /dev/null
++++ b/ui_xml/variants/ifs/print_status_job_checklist.xml
+@@ -0,0 +1,143 @@
++<?xml version="1.0"?>
++<!-- Copyright (C) 2026 356C LLC -->
++<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
++<!-- Print status job tile, pre-print: the start sequence over the slicer
++     thumbnail, which sits on the tile's right and fades under the text.
++     The list shows ps_step_count rows of ps_step_<i>_name / _time / _status
++     (PreprintStepStatus: 0 Done, 1 Current, 2 Upcoming). Where the tile is
++     too small for the list (ps_checklist_compact = 1) it shows the current
++     step large, its countdown and a dot per step instead.
++     A file with no thumbnail of its own shows the toolpath instead: once the
++     viewer is up the list turns see-through, and each line of text sits on
++     its own pill so it stays readable over the model. Kiln OS (AD5X):
++     the current step's name is the printer's own status line ("Heat soak
++     1:53", "Checking Z"), which this tile covers while the print starts. -->
++<component>
++  <styles>
++    <style name="step_done" text_color="#success"/>
++    <style name="step_current" text_color="#warning"/>
++    <style name="step_upcoming" text_color="#text_muted"/>
++    <style name="dot_done" bg_color="#success"/>
++    <style name="dot_current" bg_color="#warning"/>
++    <style name="dot_upcoming" bg_color="#text_subtle"/>
++    <style name="list_solid" bg_opa="255"/>
++    <style name="list_clear" bg_opa="0"/>
++    <style name="text_pill" bg_color="#card_bg" bg_opa="255" radius="32767" pad_left="#space_xs" pad_right="#space_xs"/>
++  </styles>
++  <view extends="lv_obj"
++        width="100%" height="100%" style_bg_color="#card_bg" style_border_width="0" style_radius="#border_radius"
++        style_clip_corner="true" style_pad_all="#space_sm" scrollable="false" clickable="false">
++    <bind_style_if name="list_solid" cond="print_has_thumbnail ne 0 or gcode_viewer_mode eq 0"/>
++    <bind_style_if name="list_clear" cond="print_has_thumbnail eq 0 and gcode_viewer_mode gt 0"/>
++    <!-- The thumbnail, large and dim on the right so the list reads over it,
++         and the fade that runs it out under the list from the left. A print
++         without a thumbnail of its own shows no picture rather than the
++         stand-in, which is a different model. -->
++    <lv_image name="ps_checklist_thumbnail"
++              width="65%" height="100%" ignore_layout="true" align="right_mid" bind_src="print_thumbnail_path"
++              inner_align="contain" style_image_opa="80" clickable="false">
++      <bind_flag_if_eq subject="print_has_thumbnail" flag="hidden" ref_value="0"/>
++    </lv_image>
++    <lv_obj name="ps_checklist_fade"
++            width="75%" height="100%" ignore_layout="true" align="left_mid" style_bg_color="#card_bg"
++            style_bg_grad_color="#card_bg" style_bg_grad_dir="hor" style_bg_main_opa="255" style_bg_grad_opa="0"
++            style_bg_main_stop="120" style_bg_grad_stop="255" style_border_width="0" style_radius="0" style_pad_all="0"
++            scrollable="false" clickable="false">
++      <bind_flag_if_eq subject="print_has_thumbnail" flag="hidden" ref_value="0"/>
++    </lv_obj>
++
++    <!-- The list. -->
++    <lv_obj name="ps_checklist_list"
++            width="100%" height="100%" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="column"
++            style_pad_gap="#space_xxs" scrollable="false" clickable="false">
++      <bind_flag_if_eq subject="ps_checklist_compact" flag="hidden" ref_value="1"/>
++      <lv_obj width="100%"
++              height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
++              style_flex_cross_place="center" style_pad_gap="#space_xs" scrollable="false">
++        <text_small name="ps_checklist_file"
++                    bind_text="print_display_filename" style_text_color="#text" long_mode="dots" style_max_width="70%">
++          <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++        </text_small>
++        <text_small name="ps_checklist_preparing"
++                    text="preparing" style_text_color="#text_muted" long_mode="dots" style_max_width="30%">
++          <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++        </text_small>
++      </lv_obj>
++      <repeat count="8">
++        <lv_obj name="ps_step_row_${i}"
++                width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
++                style_flex_cross_place="center" style_pad_gap="#space_xs" scrollable="false">
++          <bind_flag_if cond="ps_step_count le ${i}" flag="hidden"/>
++          <lv_obj width="#spinner_xs"
++                  height="#spinner_xs" style_pad_all="0" style_bg_opa="0" style_border_width="0" scrollable="false">
++            <icon src="check_circle" size="xs" variant="success" align="center">
++              <bind_flag_if_not_eq subject="ps_step_${i}_status" flag="hidden" ref_value="0"/>
++            </icon>
++            <spinner size="xs" align="center" style_arc_color-indicator="#warning">
++              <bind_flag_if_not_eq subject="ps_step_${i}_status" flag="hidden" ref_value="1"/>
++            </spinner>
++            <lv_obj width="70%"
++                    height="70%" align="center" style_radius="32767" style_bg_opa="0" style_border_width="1"
++                    style_border_color="#text_muted" style_pad_all="0" scrollable="false">
++              <bind_flag_if_not_eq subject="ps_step_${i}_status" flag="hidden" ref_value="2"/>
++            </lv_obj>
++          </lv_obj>
++          <lv_obj width="0"
++                  height="content" flex_grow="1" style_pad_all="0" style_bg_opa="0" style_border_width="0"
++                  scrollable="false" clickable="false">
++            <text_small name="ps_step_name_${i}" bind_text="ps_step_${i}_name" long_mode="dots" style_max_width="100%">
++              <bind_style_if_eq name="step_done" subject="ps_step_${i}_status" ref_value="0"/>
++              <bind_style_if_eq name="step_current" subject="ps_step_${i}_status" ref_value="1"/>
++              <bind_style_if_eq name="step_upcoming" subject="ps_step_${i}_status" ref_value="2"/>
++              <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++            </text_small>
++          </lv_obj>
++          <text_small name="ps_step_time_${i}" bind_text="ps_step_${i}_time">
++            <bind_style_if_eq name="step_done" subject="ps_step_${i}_status" ref_value="0"/>
++            <bind_style_if_eq name="step_current" subject="ps_step_${i}_status" ref_value="1"/>
++            <bind_style_if_eq name="step_upcoming" subject="ps_step_${i}_status" ref_value="2"/>
++            <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++          </text_small>
++        </lv_obj>
++      </repeat>
++    </lv_obj>
++
++    <!-- The compact form: file and step N of M, the current step, its countdown, a dot per step. -->
++    <lv_obj name="ps_checklist_compact"
++            width="100%" height="100%" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="column"
++            style_pad_gap="#space_xs" scrollable="false" clickable="false" hidden="true">
++      <bind_flag_if_eq subject="ps_checklist_compact" flag="hidden" ref_value="0"/>
++      <text_small name="ps_checklist_compact_file"
++                  style_max_width="100%" bind_text="print_display_filename" style_text_color="#text_muted"
++                  long_mode="dots">
++        <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++      </text_small>
++      <text_small name="ps_checklist_position"
++                  style_max_width="100%" bind_text="ps_step_position_text" style_text_color="#text_muted"
++                  long_mode="dots">
++        <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++      </text_small>
++      <text_body name="ps_checklist_current"
++                 style_max_width="100%" bind_text="ps_step_current_name" style_text_color="#warning" long_mode="wrap">
++        <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++      </text_body>
++      <text_small name="ps_checklist_current_time" bind_text="ps_step_current_time" style_text_color="#warning">
++        <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++      </text_small>
++      <lv_obj name="ps_checklist_dots"
++              width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
++              style_pad_gap="#space_xs" scrollable="false">
++        <repeat count="8">
++          <lv_obj width="#space_sm"
++                  height="#space_sm" style_radius="32767" style_bg_opa="255" style_border_width="0" style_pad_all="0"
++                  scrollable="false">
++            <bind_flag_if cond="ps_step_count le ${i}" flag="hidden"/>
++            <bind_style_if_eq name="dot_done" subject="ps_step_${i}_status" ref_value="0"/>
++            <bind_style_if_eq name="dot_current" subject="ps_step_${i}_status" ref_value="1"/>
++            <bind_style_if_eq name="dot_upcoming" subject="ps_step_${i}_status" ref_value="2"/>
++          </lv_obj>
++        </repeat>
++      </lv_obj>
++    </lv_obj>
++  </view>
++</component>
+diff --git a/ui_xml/variants/ifs/print_status_printer_tile.xml b/ui_xml/variants/ifs/print_status_printer_tile.xml
+new file mode 100644
+index 0000000..1ed8f4e
+--- /dev/null
++++ b/ui_xml/variants/ifs/print_status_printer_tile.xml
+@@ -0,0 +1,251 @@
++<?xml version="1.0"?>
++<!-- Copyright (C) 2026 356C LLC -->
++<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
++<!-- Print status printer tile, Kiln OS: no printer picture. Stat tiles two to
++     a row (nozzle and bed, part fan and speed/flow, chamber when it reads),
++     then the IFS: a colour swatch per slot with its number, material and what
++     is left, the loaded slot ringed, an empty slot dimmed, and during a swap,
++     load or unload a line saying what the IFS is doing (the loaded filament
++     is also in the strip below). Stacked (ps_arrangement 1): no captions.
++     With no ps_printer_area in the tree, PrintStatusTiles publishes the
++     ps_chip_* subjects without a callout layout (fans without their label,
++     as each stat has its caption).
++     ps_chip_<key>_tone: 0 Normal, 1 Active, 2 Warn, 3 Dim.
++     ams_slot_<n>_status: 1 Empty. ams_slot_<n>_color is 0xRRGGBB. -->
++<component>
++  <styles>
++    <!-- Sizes and flow are attributes on each object: a style's size loses to
++         the object's own default, and a growing flex item is ignored when a
++         row wraps. -->
++    <style name="stat"
++           pad_hor="#space_sm" pad_ver="#space_xs" pad_row="0" radius="#border_radius" bg_color="#text_muted"
++           bg_opa="10%" border_width="0"/>
++    <style name="stat_active" bg_color="#danger" bg_opa="14%" border_side="left" border_width="3" border_color="#danger"/>
++    <style name="stat_fan_active" bg_color="#info" bg_opa="14%" border_side="left" border_width="3" border_color="#info"/>
++    <style name="stat_warn" bg_color="#warning" bg_opa="18%" border_side="left" border_width="3" border_color="#warning"/>
++    <style name="stat_compact" min_height="#touch_target_min"/>
++    <style name="icon_hot" text_color="#danger"/>
++    <style name="icon_cool" text_color="#info"/>
++    <style name="plain_row"
++           layout="flex" flex_flow="row" flex_cross_place="center" pad_all="0" pad_column="#space_xxs" bg_opa="0"
++           border_width="0"/>
++    <style name="value" text_font="#font_body_bold" text_color="#text"/>
++    <style name="swatch"
++           radius="#border_radius" bg_opa="100%" border_width="1" border_color="#text_muted" border_opa="40%"/>
++    <style name="swatch_loaded" border_width="3" border_color="#text" border_opa="100%"/>
++    <style name="swatch_empty" bg_opa="12%" border_opa="25%"/>
++  </styles>
++  <view extends="ui_card"
++        style_pad_all="#space_md" style_radius="#border_radius" style_clip_corner="true" flex_flow="column"
++        style_pad_row="#space_sm" scrollable="false">
++    <!-- A stat that is not shown (a cold heater, no part fan) gives its room up. -->
++    <lv_obj name="kiln_ps_stats"
++            width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0"
++            flex_flow="row_wrap" style_pad_gap="#space_sm" scrollable="false">
++      <lv_obj name="kiln_ps_stat_nozzle"
++              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
++        <style name="stat"/>
++        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
++        <bind_style_if_eq name="stat_active" subject="ps_chip_nozzle_tone" ref_value="1"/>
++        <bind_style_if_eq name="stat_warn" subject="ps_chip_nozzle_tone" ref_value="2"/>
++        <bind_flag_if_eq subject="ps_chip_nozzle_shown" flag="hidden" ref_value="0"/>
++        <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
++        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++          <style name="plain_row"/>
++          <icon src="heater" size="xs" variant="muted" clickable="false">
++            <bind_style_if_eq name="icon_hot" subject="ps_chip_nozzle_tone" ref_value="1"/>
++          </icon>
++          <text_small text="Nozzle" style_text_color="#text_muted" clickable="false">
++            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
++          </text_small>
++        </lv_obj>
++        <text_body bind_text="ps_chip_nozzle_text" long_mode="dots" width="100%" clickable="false">
++          <style name="value"/>
++        </text_body>
++      </lv_obj>
++      <lv_obj name="kiln_ps_stat_bed"
++              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
++        <style name="stat"/>
++        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
++        <bind_style_if_eq name="stat_active" subject="ps_chip_bed_tone" ref_value="1"/>
++        <bind_style_if_eq name="stat_warn" subject="ps_chip_bed_tone" ref_value="2"/>
++        <bind_flag_if_eq subject="ps_chip_bed_shown" flag="hidden" ref_value="0"/>
++        <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
++        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++          <style name="plain_row"/>
++          <icon src="radiator" size="xs" variant="muted" clickable="false">
++            <bind_style_if_eq name="icon_hot" subject="ps_chip_bed_tone" ref_value="1"/>
++          </icon>
++          <text_small text="Bed" style_text_color="#text_muted" clickable="false">
++            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
++          </text_small>
++        </lv_obj>
++        <text_body bind_text="ps_chip_bed_text" long_mode="dots" width="100%" clickable="false">
++          <style name="value"/>
++        </text_body>
++      </lv_obj>
++      <lv_obj name="kiln_ps_stat_fan"
++              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
++        <style name="stat"/>
++        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
++        <bind_style_if_eq name="stat_fan_active" subject="ps_chip_part_fan_tone" ref_value="1"/>
++        <bind_flag_if_eq subject="ps_chip_part_fan_shown" flag="hidden" ref_value="0"/>
++        <event_cb trigger="clicked" callback="on_print_status_fans_clicked"/>
++        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++          <style name="plain_row"/>
++          <icon src="fan" size="xs" variant="muted" clickable="false">
++            <bind_style_if_eq name="icon_cool" subject="ps_chip_part_fan_tone" ref_value="1"/>
++          </icon>
++          <text_small text="Part Fan" style_text_color="#text_muted" clickable="false">
++            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
++          </text_small>
++        </lv_obj>
++        <text_body bind_text="ps_chip_part_fan_text" long_mode="dots" width="100%" clickable="false">
++          <style name="value"/>
++        </text_body>
++      </lv_obj>
++      <lv_obj name="kiln_ps_stat_speed"
++              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
++        <style name="stat"/>
++        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
++        <bind_style_if_eq name="stat_warn" subject="ps_chip_speed_flow_tone" ref_value="2"/>
++        <bind_flag_if_eq subject="ps_chip_speed_flow_shown" flag="hidden" ref_value="0"/>
++        <event_cb trigger="clicked" callback="on_print_status_tune"/>
++        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++          <style name="plain_row"/>
++          <icon src="speed" size="xs" variant="muted" clickable="false"/>
++          <text_small text="Speed" style_text_color="#text_muted" clickable="false">
++            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
++          </text_small>
++        </lv_obj>
++        <!-- Two lines: the live speed, then the volumetric flow. -->
++        <text_body bind_text="ps_chip_speed_flow_text" width="100%" clickable="false">
++          <style name="value"/>
++        </text_body>
++      </lv_obj>
++      <lv_obj name="kiln_ps_stat_chamber"
++              width="48%" height="content" flex_flow="column" scrollable="false" clickable="true">
++        <style name="stat"/>
++        <bind_style_if_eq name="stat_compact" subject="ps_arrangement" ref_value="1"/>
++        <bind_style_if_eq name="stat_active" subject="ps_chip_chamber_tone" ref_value="1"/>
++        <bind_style_if_eq name="stat_warn" subject="ps_chip_chamber_tone" ref_value="2"/>
++        <bind_flag_if_eq subject="ps_chip_chamber_shown" flag="hidden" ref_value="0"/>
++        <event_cb trigger="clicked" callback="on_temp_card_clicked"/>
++        <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++          <style name="plain_row"/>
++          <icon src="fridge_industrial" size="xs" variant="muted" clickable="false">
++            <bind_style_if_eq name="icon_hot" subject="ps_chip_chamber_tone" ref_value="1"/>
++          </icon>
++          <text_small text="Chamber" style_text_color="#text_muted" clickable="false">
++            <bind_flag_if_eq subject="ps_arrangement" flag="hidden" ref_value="1"/>
++          </text_small>
++        </lv_obj>
++        <text_body bind_text="ps_chip_chamber_text" long_mode="dots" width="100%" clickable="false">
++          <style name="value"/>
++        </text_body>
++      </lv_obj>
++    </lv_obj>
++    <!-- IFS: hidden on a printer without a filament system. -->
++    <lv_obj name="kiln_ps_ifs"
++            width="100%" height="1" flex_grow="1" style_pad_all="#space_sm" style_pad_row="#space_xs"
++            style_radius="#border_radius" style_bg_color="#text_muted" style_bg_opa="10%" style_border_width="0"
++            flex_flow="column" scrollable="false">
++      <bind_flag_if_eq subject="ams_slot_count" flag="hidden" ref_value="0"/>
++      <!-- What the IFS is doing during a swap, a load or an unload. -->
++      <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++        <style name="plain_row"/>
++        <bind_flag_if_eq subject="ams_action" flag="hidden" ref_value="0"/>
++        <icon src="filament" size="xs" variant="primary"/>
++        <text_small bind_text="ams_action_detail"
++                    flex_grow="1" width="1" long_mode="dots" style_text_color="#text"/>
++      </lv_obj>
++      <lv_obj name="kiln_ps_slots"
++              width="100%" height="1" flex_grow="1" flex_flow="row" style_pad_all="0" style_pad_column="#space_sm"
++              style_bg_opa="0" style_border_width="0" scrollable="false">
++        <lv_obj name="kiln_ps_slot_1"
++                width="1" height="100%" flex_grow="1" flex_flow="column" style_pad_all="0" style_pad_row="#space_xxs"
++                style_bg_opa="0" style_border_width="0" scrollable="false" clickable="false">
++          <bind_flag_if_le subject="ams_slot_count" flag="hidden" ref_value="0"/>
++          <lv_obj width="100%" height="1" flex_grow="1" scrollable="false" clickable="false">
++            <style name="swatch"/>
++            <bind_style_prop prop="bg_color" subject="ams_slot_0_color"/>
++            <bind_style_if_eq name="swatch_empty" subject="ams_slot_0_status" ref_value="1"/>
++            <bind_style_if_eq name="swatch_loaded" subject="ams_slot_0_active_loaded" ref_value="1"/>
++          </lv_obj>
++          <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++            <style name="plain_row"/>
++            <text_small text="1" style_text_font="#font_body_bold" style_text_color="#text"/>
++            <text_small bind_text="ams_slot_0_material"
++                        flex_grow="1" width="1" long_mode="dots" style_text_color="#text_muted"/>
++          </lv_obj>
++          <text_tiny bind_text="ams_slot_0_remaining" width="100%" long_mode="dots" style_text_color="#text_muted"/>
++        </lv_obj>
++        <lv_obj name="kiln_ps_slot_2"
++                width="1" height="100%" flex_grow="1" flex_flow="column" style_pad_all="0" style_pad_row="#space_xxs"
++                style_bg_opa="0" style_border_width="0" scrollable="false" clickable="false">
++          <bind_flag_if_le subject="ams_slot_count" flag="hidden" ref_value="1"/>
++          <lv_obj width="100%" height="1" flex_grow="1" scrollable="false" clickable="false">
++            <style name="swatch"/>
++            <bind_style_prop prop="bg_color" subject="ams_slot_1_color"/>
++            <bind_style_if_eq name="swatch_empty" subject="ams_slot_1_status" ref_value="1"/>
++            <bind_style_if_eq name="swatch_loaded" subject="ams_slot_1_active_loaded" ref_value="1"/>
++          </lv_obj>
++          <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++            <style name="plain_row"/>
++            <text_small text="2" style_text_font="#font_body_bold" style_text_color="#text"/>
++            <text_small bind_text="ams_slot_1_material"
++                        flex_grow="1" width="1" long_mode="dots" style_text_color="#text_muted"/>
++          </lv_obj>
++          <text_tiny bind_text="ams_slot_1_remaining" width="100%" long_mode="dots" style_text_color="#text_muted"/>
++        </lv_obj>
++        <lv_obj name="kiln_ps_slot_3"
++                width="1" height="100%" flex_grow="1" flex_flow="column" style_pad_all="0" style_pad_row="#space_xxs"
++                style_bg_opa="0" style_border_width="0" scrollable="false" clickable="false">
++          <bind_flag_if_le subject="ams_slot_count" flag="hidden" ref_value="2"/>
++          <lv_obj width="100%" height="1" flex_grow="1" scrollable="false" clickable="false">
++            <style name="swatch"/>
++            <bind_style_prop prop="bg_color" subject="ams_slot_2_color"/>
++            <bind_style_if_eq name="swatch_empty" subject="ams_slot_2_status" ref_value="1"/>
++            <bind_style_if_eq name="swatch_loaded" subject="ams_slot_2_active_loaded" ref_value="1"/>
++          </lv_obj>
++          <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++            <style name="plain_row"/>
++            <text_small text="3" style_text_font="#font_body_bold" style_text_color="#text"/>
++            <text_small bind_text="ams_slot_2_material"
++                        flex_grow="1" width="1" long_mode="dots" style_text_color="#text_muted"/>
++          </lv_obj>
++          <text_tiny bind_text="ams_slot_2_remaining" width="100%" long_mode="dots" style_text_color="#text_muted"/>
++        </lv_obj>
++        <lv_obj name="kiln_ps_slot_4"
++                width="1" height="100%" flex_grow="1" flex_flow="column" style_pad_all="0" style_pad_row="#space_xxs"
++                style_bg_opa="0" style_border_width="0" scrollable="false" clickable="false">
++          <bind_flag_if_le subject="ams_slot_count" flag="hidden" ref_value="3"/>
++          <lv_obj width="100%" height="1" flex_grow="1" scrollable="false" clickable="false">
++            <style name="swatch"/>
++            <bind_style_prop prop="bg_color" subject="ams_slot_3_color"/>
++            <bind_style_if_eq name="swatch_empty" subject="ams_slot_3_status" ref_value="1"/>
++            <bind_style_if_eq name="swatch_loaded" subject="ams_slot_3_active_loaded" ref_value="1"/>
++          </lv_obj>
++          <lv_obj width="100%" height="content" clickable="false" scrollable="false">
++            <style name="plain_row"/>
++            <text_small text="4" style_text_font="#font_body_bold" style_text_color="#text"/>
++            <text_small bind_text="ams_slot_3_material"
++                        flex_grow="1" width="1" long_mode="dots" style_text_color="#text_muted"/>
++          </lv_obj>
++          <text_tiny bind_text="ams_slot_3_remaining" width="100%" long_mode="dots" style_text_color="#text_muted"/>
++        </lv_obj>
++      </lv_obj>
++    </lv_obj>
++    <!-- Room left over on a printer without an IFS. -->
++    <lv_obj width="100%" height="1" flex_grow="1" style_bg_opa="0" style_border_width="0" clickable="false">
++      <bind_flag_if_not_eq subject="ams_slot_count" flag="hidden" ref_value="0"/>
++    </lv_obj>
++    <!-- A chamber heater fault, an offline heater or a refused target. Rides
++         over the top of the card and hides itself while the heater is healthy. -->
++    <lv_obj name="chamber_fault_banner_slot"
++            width="100%" height="content" ignore_layout="true" align="top_mid" style_pad_all="#space_xs"
++            style_border_width="0" style_bg_opa="0" scrollable="false">
++      <chamber_fault_banner name="chamber_fault_banner"/>
++    </lv_obj>
++  </view>
++</component>

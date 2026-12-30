@@ -14,6 +14,7 @@
 /buildroot/board/creator5-recovery/	@kilnos-labs/creator5
 /buildroot/configs/creator5_*		@kilnos-labs/creator5
 /buildroot/patches/creator5/		@kilnos-labs/creator5
+/buildroot/patches/shared/helixscreen/2*	@kilnos-labs/creator5
 /kernel-ingenic66/creator5/		@kilnos-labs/creator5
 /klipper/creator5/			@kilnos-labs/creator5
 /klipper/mcu-patches/creator5/		@kilnos-labs/creator5

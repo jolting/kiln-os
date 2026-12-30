@@ -1,9 +1,8 @@
 # The Creator 5's screen (HelixScreen)
 
-What HelixScreen 1.2 (Kiln's build, `HELIX_KILN_CREATOR5`) shows on a Creator 5 or 5 Pro that
+What HelixScreen 1.2 (Kiln's build, the same program on every printer) shows on a Creator 5 or 5 Pro that
 runs Kiln's draft Klipper config (`klipper/creator5/`), what Kiln changes for it, how it shows
-Kiln's tool change, and what is still open. Patches: `buildroot/patches/creator5/helixscreen/` (Creator 5
-only; the AD5X build never applies them). None of this is tested on a printer yet.
+Kiln's tool change, and what is still open. Patches: `buildroot/patches/shared/helixscreen/2*` (`2124` is `0124` below). None of this is tested on a printer yet.
 
 ## Upstream's Creator 5 support
 
@@ -53,7 +52,7 @@ preset and the type "FlashForge Creator 5". At the first start HelixScreen merge
 |---|---|
 | `0122-creator5-type-follows-kiln-model` | While the saved type is one of the two Creator 5 names, it follows the board identity (os-release, from `kiln-model`), and the preset with it: a Pro shows its name and picture and gets `creator5_pro` |
 | `0123-creator5-home-layout-nozzle-temps` | Home layout for the 800 x 480 panel (`panel_widgets/creator5*/home.json`), below |
-| `0124-creator5-kiln-toolchange-provider` | Kiln's tool change as a tool changer of its own ([below](#the-tool-change)): a provider row in `toolchanger_addon.cpp` and a read-only row in `tool_offsets.cpp`, both detected by the `creator5_toolchange` object, under `HELIX_KILN_CREATOR5` |
+| `0124-creator5-kiln-toolchange-provider` | Kiln's tool change as a tool changer of its own ([below](#the-tool-change)): a provider row in `toolchanger_addon.cpp` and a read-only row in `tool_offsets.cpp`, both detected by the `creator5_toolchange` object |
 | `0127-creator5-presets-kiln-objects` | Both presets name Kiln's objects: part fan `fan`, hotend fan `heater_fan hotend_fan`, no LED strip (discovery finds the Pro's light), runout switches `filament_t0..3`, Cool Down `TURN_OFF_HEATERS` (whatever heaters the config has), no stock macro entries. The Pro's chamber names stay: they are Kiln's, and a missing one falls back to what discovery finds |
 | `0128-creator5-purge-location` | Settings > Printing > Purge Location, on a printer with Kiln's `purge_box` ([klipper.md](klipper.md#purge-location)): the spot, the X and Y offsets, 1 mm steps, Move There (X and Y homed) and Factory, all through `TRASH_OFFSET`; the status parse and the command line in `purge_box.cpp`, with a unit test |
 | `0130-creator5-printer-manager-exact-size-image` | The Printer Manager shows the printer picture through upstream's `ExactSizeImage`, as the home panel does: a copy cut for its box, made once and cached, instead of the full PNG (718 x 800 for the Pro), which with the image cache at 0 was decoded and scaled down on every repaint, so its scroll was slow |

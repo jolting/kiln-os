@@ -79,6 +79,8 @@ test_creator5_homing_z.py   creator5
 test_creator5_carriage.py   creator5
 test_creator5_dock_zone.py  creator5
 test_kiln_tools.py          all
+# The names HelixScreen asks the printer's description for
+test_screen_features.py     all
 # Several heads (docs/multihead), with the U1 starting points
 test_kiln_multihead.py      all
 test_kiln_dock_zone.py      all

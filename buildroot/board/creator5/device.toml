@@ -460,7 +460,7 @@ root_agent = true
 plugin_object = "kiln_plugins"
 plugin_api_min = "1.0"
 web_ui = ["fluidd", "mainsail"]
-notes = "HelixScreen built with HELIX_KILN_CREATOR5 (BR2_KILN_PRINTER); the AD5X-only screens are to be switched off from kiln_os on this printer"
+notes = "one HelixScreen for every printer: it reads this description (/etc/kiln/device.json) for what this printer has"
 
 # docs/creator5/README.md "The plan", docs/creator5/bring-up.md "Log"
 [kiln.status]
