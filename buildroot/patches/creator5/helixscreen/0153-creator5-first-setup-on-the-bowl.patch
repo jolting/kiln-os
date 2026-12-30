@@ -39,7 +39,7 @@ Upstream-Status: Inappropriate [Kiln-specific]
  src/printer/calibration_catalog.cpp                |   4 +
  src/printer/calibration_catalog_inputs.cpp         |   3 +
  src/printer/printer_discovery_parse.cpp            |   4 +
- src/printer/toolchanger_addon.cpp                  |   4 +-
+ src/printer/toolchanger_addon.cpp                  |   8 +-
  src/settings/runtime_config.cpp                    |   4 +-
  src/ui/calibration/ui_calibration_hub_overlay.cpp  |  47 +++++-
  src/ui/calibration/ui_calibration_run_overlay.cpp  |   5 +
@@ -50,8 +50,9 @@ Upstream-Status: Inappropriate [Kiln-specific]
  src/ui/filament/ui_panel_filament.cpp              |  30 +++-
  src/ui/tour/beginner_guide.cpp                     |   7 +-
  src/ui/wizard/ui_wizard_calibration.cpp            |  55 ++++++-
- tests/unit/test_calibration_catalog.cpp            |   9 ++
+ tests/unit/test_calibration_catalog.cpp            |   7 +
  tests/unit/test_filament_panel_target_tool.cpp     |  23 +++
+ tests/unit/test_job_holds_machine.cpp              |   3 +
  tests/unit/test_kiln_run_temperatures.cpp          |  32 +++++
  .../unit/test_runout_unload_toast_suppression.cpp  |   7 +
  ui_xml/advanced_panel.xml                          |   6 +
@@ -60,7 +61,7 @@ Upstream-Status: Inappropriate [Kiln-specific]
  ui_xml/components/filament_operations_group.xml    |   9 ++
  ui_xml/kiln_run_overlay.xml                        |   2 +-
  ui_xml/pa_tuning_overlay.xml                       |  18 ++-
- 37 files changed, 529 insertions(+), 36 deletions(-)
+ 38 files changed, 534 insertions(+), 36 deletions(-)
 
 diff --git a/include/app_globals.h b/include/app_globals.h
 index 6b3ac7d..8d76817 100644
@@ -408,17 +409,21 @@ index bdb8631..af002e6 100644
  }
  
 diff --git a/src/printer/toolchanger_addon.cpp b/src/printer/toolchanger_addon.cpp
-index 7adcc0c..4da814a 100644
+index 7adcc0c..aaca135 100644
 --- a/src/printer/toolchanger_addon.cpp
 +++ b/src/printer/toolchanger_addon.cpp
-@@ -633,7 +633,9 @@ bool tools_named_by_gcode(const std::vector<std::string>& tool_names) {
+@@ -633,7 +633,13 @@ bool tools_named_by_gcode(const std::vector<std::string>& tool_names) {
  }
  
  helix::ui::ToolNumberStyle tool_number_style(const PrinterDiscovery& hw) {
 -    if (hw.has_tool_changer() && !present(hw) && tools_named_by_gcode(hw.tool_names())) {
 +    // Kiln's tools are T0 to T3 on its docks, in its messages and in the slicer
-+    if (hw.has_tool_changer() && (!present(hw) || kiln_c5_detect(hw)) &&
-+        tools_named_by_gcode(hw.tool_names())) {
++#if defined(HELIX_KILN_CREATOR5)
++    const bool kiln = kiln_c5_detect(hw);
++#else
++    const bool kiln = false;
++#endif
++    if (hw.has_tool_changer() && (!present(hw) || kiln) && tools_named_by_gcode(hw.tool_names())) {
          return helix::ui::ToolNumberStyle::Gcode;
      }
      return helix::ui::ToolNumberStyle::Physical;
@@ -438,7 +443,7 @@ index 3b0c613..61647b4 100644
      }
  
 diff --git a/src/ui/calibration/ui_calibration_hub_overlay.cpp b/src/ui/calibration/ui_calibration_hub_overlay.cpp
-index ddbf0a0..4ff9a18 100644
+index 39be1f2..60a2f15 100644
 --- a/src/ui/calibration/ui_calibration_hub_overlay.cpp
 +++ b/src/ui/calibration/ui_calibration_hub_overlay.cpp
 @@ -64,6 +64,10 @@ bool same_object(const std::string& name, const char* lower) {
@@ -931,7 +936,7 @@ index 571b086..413a36d 100644
      });
  
 diff --git a/src/ui/filament/ui_panel_filament.cpp b/src/ui/filament/ui_panel_filament.cpp
-index d917ea4..f2ece4f 100644
+index 42438d5..8024f18 100644
 --- a/src/ui/filament/ui_panel_filament.cpp
 +++ b/src/ui/filament/ui_panel_filament.cpp
 @@ -10,6 +10,7 @@
@@ -992,7 +997,7 @@ index d917ea4..f2ece4f 100644
  
      // A new tool list can change how many heads there are.
      tools_version_observer_ = observe<int>(
-@@ -1948,11 +1964,21 @@ void FilamentPanel::execute_extrude() {
+@@ -1951,11 +1967,21 @@ void FilamentPanel::execute_extrude() {
  
  void FilamentPanel::sync_clean_nozzle_shown() {
      const auto& info = StandardMacros::instance().get(StandardMacroSlot::CleanNozzle);
@@ -1017,10 +1022,10 @@ index d917ea4..f2ece4f 100644
                              clean_nozzle_confirmation_);
  }
 diff --git a/src/ui/tour/beginner_guide.cpp b/src/ui/tour/beginner_guide.cpp
-index 92ccf53..3863674 100644
+index 14cd302..ec99c31 100644
 --- a/src/ui/tour/beginner_guide.cpp
 +++ b/src/ui/tour/beginner_guide.cpp
-@@ -78,9 +78,10 @@ const std::vector<Topic>& topics() {
+@@ -79,9 +79,10 @@ const std::vector<Topic>& topics() {
                   "holds its own filament. Your slicer uses the same names, so load the color where "
                   "the print expects it."),
           Level::ThisPrinter, [](const PrinterFacts& has) { return has.several_tools; }},
@@ -1128,7 +1133,7 @@ index 64f067d..0729b21 100644
           }},
      });
 diff --git a/tests/unit/test_calibration_catalog.cpp b/tests/unit/test_calibration_catalog.cpp
-index ffbb0ad..87e8665 100644
+index ffbb0ad..6384da0 100644
 --- a/tests/unit/test_calibration_catalog.cpp
 +++ b/tests/unit/test_calibration_catalog.cpp
 @@ -6,6 +6,7 @@
@@ -1139,26 +1144,24 @@ index ffbb0ad..87e8665 100644
  #include <fstream>
  #include <sstream>
  #include <string>
-@@ -486,6 +487,14 @@ TEST_CASE("the Calibration screen lists its tiles in the catalog's run order",
+@@ -486,6 +487,12 @@ TEST_CASE("the Calibration screen lists its tiles in the catalog's run order",
          const size_t open = step + 7;
          tiles.push_back(xml.substr(open, xml.find('"', open) - open));
      }
-+#if defined(HELIX_KILN_CREATOR5)
 +    // Kiln's own runs have a tile and no catalog step.
 +    tiles.erase(std::remove_if(tiles.begin(), tiles.end(),
 +                               [](const std::string& id) {
 +                                   return id == "nozzle_xy" || id == "motor_ripple";
 +                               }),
 +                tiles.end());
-+#endif
      const auto& ids = all_step_ids();
      CHECK(tiles == std::vector<std::string>(ids.begin(), ids.end()));
  }
 diff --git a/tests/unit/test_filament_panel_target_tool.cpp b/tests/unit/test_filament_panel_target_tool.cpp
-index cbf8f75..f5d5c59 100644
+index 8d0ef0f..68aadb7 100644
 --- a/tests/unit/test_filament_panel_target_tool.cpp
 +++ b/tests/unit/test_filament_panel_target_tool.cpp
-@@ -641,3 +641,26 @@ TEST_CASE_METHOD(LVGLUITestFixture,
+@@ -662,3 +662,26 @@ TEST_CASE_METHOD(LVGLUITestFixture,
      CHECK(h.sent_line("T2"));
      CHECK(fs.backend->load_calls == 0);
  }
@@ -1185,6 +1188,20 @@ index cbf8f75..f5d5c59 100644
 +    CHECK(shown("filament_clean_nozzle_shown") == 1);
 +    StandardMacros::instance().reset();
 +}
+diff --git a/tests/unit/test_job_holds_machine.cpp b/tests/unit/test_job_holds_machine.cpp
+index 82aa375..00eb852 100644
+--- a/tests/unit/test_job_holds_machine.cpp
++++ b/tests/unit/test_job_holds_machine.cpp
+@@ -425,6 +425,9 @@ constexpr GuardedFile kGuardedFiles[] = {
+     // Kiln OS: Purge Location's steps, Move There and Factory move the nozzle
+     // with X and Y homed
+     {"ui_xml/purge_box_overlay.xml", 6},
++    // Kiln OS: the answers to a guided run's own questions, and its Stop, stay live
++    // while it runs; the printer refuses to start a run during a print
++    {"ui_xml/kiln_run_overlay.xml", 0},
+ };
+ 
+ /// Control-bearing files that command nothing on the printer. A guard appearing
 diff --git a/tests/unit/test_kiln_run_temperatures.cpp b/tests/unit/test_kiln_run_temperatures.cpp
 new file mode 100644
 index 0000000..e5ec75e
@@ -1255,7 +1272,7 @@ index bf9a43c..11dc3b9 100644
          discover_filament_sensors(fsm, {kToolheadSensor});
          fsm.set_role(kToolheadSensor, static_cast<uint8_t>(FilamentSensorRole::TOOLHEAD));
 diff --git a/ui_xml/advanced_panel.xml b/ui_xml/advanced_panel.xml
-index edb8556..d958d70 100644
+index 15b40fe..645b142 100644
 --- a/ui_xml/advanced_panel.xml
 +++ b/ui_xml/advanced_panel.xml
 @@ -55,6 +55,12 @@
@@ -1289,7 +1306,7 @@ index 9a4c912..43380b4 100644
                      width="100%" bind_text="cal_run_error" long_mode="wrap" style_text_font="#cal_font_detail"
                      style_text_color="#danger">
 diff --git a/ui_xml/calibration_zoffset_panel.xml b/ui_xml/calibration_zoffset_panel.xml
-index 87fae32..506fdf0 100644
+index 87fae32..4d4e328 100644
 --- a/ui_xml/calibration_zoffset_panel.xml
 +++ b/ui_xml/calibration_zoffset_panel.xml
 @@ -189,7 +189,7 @@
@@ -1297,7 +1314,7 @@ index 87fae32..506fdf0 100644
              <text_body width="100%" text="Option 1: Paper test"/>
              <text_small width="100%" long_mode="wrap"
 -                        text="One nozzle at a time, over the plate, until a sheet of paper drags lightly."
-+                        text="Nozzle height of one toolhead; the others stay as they are. Until a sheet of paper drags lightly."
++                        text="Nozzle height of one toolhead; the others stay as they are. Lower the nozzle until a sheet of paper drags lightly."
                          style_text_color="#text_muted"/>
            </lv_obj>
            <ui_button name="btn_kiln_paper" width="150" text="Start">

@@ -10,19 +10,19 @@ heating the bed (Settings, "Material presets heat the bed and chamber").
 
 Upstream-Status: Pending
 ---
- src/ui/filament/ui_panel_filament.cpp          | 52 +++++---------------------
+ src/ui/filament/ui_panel_filament.cpp          | 63 +++++++-------------------
  tests/unit/test_filament_panel_chamber.cpp     |  4 +-
- tests/unit/test_filament_panel_target_tool.cpp |  2 +-
- tests/unit/test_filament_preset_mark.cpp       | 23 +++++-------
- tests/unit/test_material_preheat_actions.cpp   | 36 ++++++++++--------
- ui_xml/components/filament_material_group.xml  | 16 ++++----
- 6 files changed, 51 insertions(+), 82 deletions(-)
+ tests/unit/test_filament_panel_target_tool.cpp | 23 +++++++++-
+ tests/unit/test_filament_preset_mark.cpp       | 23 ++++------
+ tests/unit/test_material_preheat_actions.cpp   | 36 +++++++++------
+ ui_xml/components/filament_material_group.xml  | 16 +++----
+ 6 files changed, 79 insertions(+), 86 deletions(-)
 
 diff --git a/src/ui/filament/ui_panel_filament.cpp b/src/ui/filament/ui_panel_filament.cpp
-index c12cf9e..d917ea4 100644
+index c12cf9e..42438d5 100644
 --- a/src/ui/filament/ui_panel_filament.cpp
 +++ b/src/ui/filament/ui_panel_filament.cpp
-@@ -1102,13 +1102,13 @@ void FilamentPanel::apply_spool_preset_checked() {
+@@ -1102,15 +1102,18 @@ void FilamentPanel::apply_spool_preset_checked() {
  }
  
  void FilamentPanel::check_and_auto_select_preset() {
@@ -30,15 +30,24 @@ index c12cf9e..d917ea4 100644
 +    // Check if the nozzle target matches any preset, by the temperature the
      // preset sends: a branded slot's are its product's, so its CHECKED highlight
      // survives the live temperature observer round-tripping the target.
-     int matching_preset = -1;
-     for (int i = 0; i < kPresetCount; i++) {
-         const auto temps = helix::presets::slot_temps(i);
+-    int matching_preset = -1;
+-    for (int i = 0; i < kPresetCount; i++) {
+-        const auto temps = helix::presets::slot_temps(i);
 -        if (temps && nozzle_target_ == temps->nozzle && bed_target_ == temps->bed) {
-+        if (temps && nozzle_target_ == temps->nozzle) {
++    // Several slots can share a temperature: the tapped one stays while it matches.
++    const auto matches = [this](int slot) {
++        const auto temps = helix::presets::slot_temps(slot);
++        return temps && nozzle_target_ == temps->nozzle;
++    };
++    int matching_preset = matches(selected_material_) ? selected_material_ : -1;
++    for (int i = 0; i < kPresetCount && matching_preset < 0; i++) {
++        if (matches(i)) {
              matching_preset = i;
-             break;
+-            break;
          }
-@@ -1339,30 +1339,11 @@ void FilamentPanel::handle_preset_button(int material_id) {
+     }
+ 
+@@ -1339,30 +1342,11 @@ void FilamentPanel::handle_preset_button(int material_id) {
      }
  }
  
@@ -72,7 +81,7 @@ index c12cf9e..d917ea4 100644
  }
  
  void FilamentPanel::reassign_preset(int slot, const std::string& material) {
-@@ -2431,7 +2412,6 @@ void FilamentPanel::handle_spool_preset_button() {
+@@ -2431,7 +2415,6 @@ void FilamentPanel::handle_spool_preset_button() {
  
      const auto& mat = cached_active_material_->material_info;
      nozzle_target_ = mat.nozzle_recommended();
@@ -80,7 +89,7 @@ index c12cf9e..d917ea4 100644
  
      // Deselect all fixed presets
      selected_material_ = -1;
-@@ -2450,16 +2430,8 @@ void FilamentPanel::handle_spool_preset_button() {
+@@ -2450,16 +2433,8 @@ void FilamentPanel::handle_spool_preset_button() {
          api_, plan,
          [this]() {
              send_nozzle_target();
@@ -99,7 +108,7 @@ index c12cf9e..d917ea4 100644
          },
          "[FilamentPanel]", hw);
  }
-@@ -2589,12 +2561,6 @@ void FilamentPanel::set_material(int material_id) {
+@@ -2589,12 +2564,6 @@ void FilamentPanel::set_material(int material_id) {
  
      selected_material_ = material_id;
      nozzle_target_ = temps->nozzle;
@@ -112,7 +121,7 @@ index c12cf9e..d917ea4 100644
  
      lv_subject_set_int(&material_selected_subject_, selected_material_);
      update_preset_buttons_visual();
-@@ -2602,8 +2568,8 @@ void FilamentPanel::set_material(int material_id) {
+@@ -2602,8 +2571,8 @@ void FilamentPanel::set_material(int material_id) {
      update_material_temp_display();
      update_status();
  
@@ -139,10 +148,18 @@ index 5b1e166..fcc6552 100644
      SECTION("never a heater the printer is set not to use") {
          h.discover("none", {"heater_generic chamber", "extruder", "heater_bed"});
 diff --git a/tests/unit/test_filament_panel_target_tool.cpp b/tests/unit/test_filament_panel_target_tool.cpp
-index 7015ee6..cbf8f75 100644
+index 7015ee6..8d0ef0f 100644
 --- a/tests/unit/test_filament_panel_target_tool.cpp
 +++ b/tests/unit/test_filament_panel_target_tool.cpp
-@@ -171,7 +171,7 @@ TEST_CASE_METHOD(LVGLUITestFixture, "Filament panel: a material preset heats the
+@@ -26,6 +26,7 @@
+ #include "material_settings_manager.h"
+ #include "moonraker_api.h"
+ #include "moonraker_client_mock.h"
++#include "preset_materials.h"
+ #include "printer_discovery.h"
+ #include "printer_state.h"
+ #include "printer_temperature_state.h"
+@@ -171,10 +172,30 @@ TEST_CASE_METHOD(LVGLUITestFixture, "Filament panel: a material preset heats the
      TA::handle_preset_button(*h.panel, 0);
      helix::ui::UpdateQueue::instance().drain();
      CHECK(h.sent("HEATER=extruder2 TARGET="));
@@ -151,6 +168,29 @@ index 7015ee6..cbf8f75 100644
      CHECK_FALSE(h.sent("HEATER=extruder1 "));
  }
  
++TEST_CASE_METHOD(LVGLUITestFixture,
++                 "Filament panel: of two slots with one temperature the tapped one is marked",
++                 "[filament][preset]") {
++    TargetToolHarness h(*this);
++    h.panel->reassign_preset(2, helix::presets::name(0));
++    REQUIRE(helix::presets::slot_temps(2)->nozzle == helix::presets::slot_temps(0)->nozzle);
++    TA::handle_preset_button(*h.panel, 2);
++    const double target = helix::presets::slot_temps(2)->nozzle;
++    h.state.update_from_status({{"extruder1", {{"target", target}}}});
++    helix::ui::UpdateQueue::instance().drain();
++    h.fx.process_lvgl(20);
++    CHECK(h.panel->get_material() == 2);
++    // Another temperature unmarks it
++    h.state.update_from_status({{"extruder1", {{"target", 0.0}}}});
++    helix::ui::UpdateQueue::instance().drain();
++    h.fx.process_lvgl(20);
++    CHECK(h.panel->get_material() == -1);
++    h.panel->reset_presets_to_defaults();
++}
++
+ TEST_CASE_METHOD(LVGLUITestFixture, "Filament panel: a tool change moves the selection",
+                  "[filament][target_tool]") {
+     TargetToolHarness h(*this);
 diff --git a/tests/unit/test_filament_preset_mark.cpp b/tests/unit/test_filament_preset_mark.cpp
 index 3cbef64..a344e7a 100644
 --- a/tests/unit/test_filament_preset_mark.cpp

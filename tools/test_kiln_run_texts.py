@@ -4,7 +4,7 @@
 The Klipper side writes its questions in English (creator5_carriage.py,
 creator5_ripple_calibrate.py, kiln_tool_offsets.py, print.cfg, setup.cfg); the
 screen looks each one up in a table (kiln_run_text.cpp, HelixScreen patches
-creator5/0164 and later) with "{}" for its values. A question changed here and not there
+creator5/0166 and later) with "{}" for its values. A question changed here and not there
 would show in English on a Russian screen. Checks also that every sentence of
 the table has a Russian text with as many values.
 

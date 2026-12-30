@@ -85,10 +85,10 @@ index b09d769..abf44ec 100644
              s.tunes_bed = s.bed == BedTuning::Required;
          }
 diff --git a/src/ui/calibration/kiln_run_text.cpp b/src/ui/calibration/kiln_run_text.cpp
-index 90ed39e..2ae2fb8 100644
+index 4f62e04..c9d0805 100644
 --- a/src/ui/calibration/kiln_run_text.cpp
 +++ b/src/ui/calibration/kiln_run_text.cpp
-@@ -337,6 +337,19 @@ constexpr const char* kTexts[] = {
+@@ -341,6 +341,19 @@ constexpr const char* kTexts[] = {
              "anything else on the bed), then start again"),
      TR_NOOP("TOOL_ALIGN_HEIGHT T{}: the touches differ by {} mm (at most {}): filament on "
              "the tip?"),
@@ -109,7 +109,7 @@ index 90ed39e..2ae2fb8 100644
  // clang-format on
  
 diff --git a/src/ui/calibration/ui_calibration_hub_overlay.cpp b/src/ui/calibration/ui_calibration_hub_overlay.cpp
-index 4ff9a18..33951a8 100644
+index 60a2f15..37a62fc 100644
 --- a/src/ui/calibration/ui_calibration_hub_overlay.cpp
 +++ b/src/ui/calibration/ui_calibration_hub_overlay.cpp
 @@ -48,13 +48,16 @@ struct KilnRunTile {
@@ -123,7 +123,7 @@ index 4ff9a18..33951a8 100644
       TR_NOOP("On the bowl or with a small print")},
      {"cal_shown_motor_ripple", "cal_tone_motor_ripple", "cal_status_motor_ripple",
       "gcode_macro kiln_motor_ripple", "KILN_MOTOR_RIPPLE", TR_NOOP("Motor ripple"),
-      TR_NOOP("For fine, even lines on walls")},
+      TR_NOOP("Removes fine, even lines on walls")},
 +    {"cal_shown_all_heaters", "cal_tone_all_heaters", "cal_status_all_heaters",
 +     "gcode_macro kiln_tune_heaters", "KILN_TUNE_HEATERS", TR_NOOP("All heaters"),
 +     TR_NOOP("T0 to T3 and the bed, one by one")},
@@ -315,10 +315,10 @@ index 0729b21..a88a100 100644
              fmt::runtime(lv_tr("Check that all four toolheads are installed and on their docks. "
                                 "About {} min. You help at the start: the screen shows every step.")),
 diff --git a/tests/unit/test_calibration_catalog.cpp b/tests/unit/test_calibration_catalog.cpp
-index 87e8665..9457754 100644
+index 6384da0..3696c44 100644
 --- a/tests/unit/test_calibration_catalog.cpp
 +++ b/tests/unit/test_calibration_catalog.cpp
-@@ -491,7 +491,8 @@ TEST_CASE("the Calibration screen lists its tiles in the catalog's run order",
+@@ -490,7 +490,8 @@ TEST_CASE("the Calibration screen lists its tiles in the catalog's run order",
      // Kiln's own runs have a tile and no catalog step.
      tiles.erase(std::remove_if(tiles.begin(), tiles.end(),
                                 [](const std::string& id) {
@@ -327,7 +327,7 @@ index 87e8665..9457754 100644
 +                                          id == "all_heaters";
                                 }),
                  tiles.end());
- #endif
+     const auto& ids = all_step_ids();
 diff --git a/tests/unit/test_kiln_run_temperatures.cpp b/tests/unit/test_kiln_run_temperatures.cpp
 index e5ec75e..77fb8bb 100644
 --- a/tests/unit/test_kiln_run_temperatures.cpp

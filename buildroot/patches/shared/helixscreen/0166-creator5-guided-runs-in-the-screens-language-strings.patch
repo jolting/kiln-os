@@ -13,20 +13,20 @@ speaker hasn't read it yet.
 
 Upstream-Status: Inappropriate [Kiln-specific]
 ---
- translations/en.yml | 278 +++++++++++++++++++++++++++++++++++++++++++++++++++
- translations/ru.yml | 280 +++++++++++++++++++++++++++++++++++++++++++++++++++-
- 2 files changed, 557 insertions(+), 1 deletion(-)
+ translations/en.yml | 253 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ translations/ru.yml | 255 +++++++++++++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 507 insertions(+), 1 deletion(-)
 
 diff --git a/translations/en.yml b/translations/en.yml
-index 2fd9bf4..36984ac 100644
+index 4cc791c..46a6f8e 100644
 --- a/translations/en.yml
 +++ b/translations/en.yml
-@@ -7989,3 +7989,282 @@ translations:
-   "Plastic stuck to a nozzle comes off only while it is hot. Clean the nozzles, here and on the Filament page, heats one after the other so you can wipe it. For a clog inside, use Cold Pull.": "Plastic stuck to a nozzle comes off only while it is hot. Clean the nozzles, here and on the Filament page, heats one after the other so you can wipe it. For a clog inside, use Cold Pull."
-   "Heats each nozzle in turn so you can wipe it": "Heats each nozzle in turn so you can wipe it"
-   "Clean the nozzles": "Clean the nozzles"
+@@ -8020,3 +8020,256 @@ translations:
+   "only {}": "only {}"
+   "no toolhead on the carriage": "no toolhead on the carriage"
+   "On this printer you change the filament by hand, at the toolhead. The lever on its side frees the filament when you press it halfway and cuts it when you press it all the way. Tap Change: the screen takes you through it.": "On this printer you change the filament by hand, at the toolhead. The lever on its side frees the filament when you press it halfway and cuts it when you press it all the way. Tap Change: the screen takes you through it."
 +  # Kiln OS: the guided runs' questions as Klipper sends them, {} for each value
-+  # (kiln_run_text.cpp), then the Creator 5's own pages (patch 0164)
++  # (kiln_run_text.cpp), then the Creator 5's own pages (patch 0166)
 +  "Is anything in the way?": "Is anything in the way?"
 +  "The four tools are T0 to T3, T0 nearest the door.": "The four tools are T0 to T3, T0 nearest the door."
 +  "Look at the four tools in their docks from the front. Where the carriage takes hold of them there must be no strand or blob of filament. The nozzles don't have to be clean for this.": "Look at the four tools in their docks from the front. Where the carriage takes hold of them there must be no strand or blob of filament. The nozzles don't have to be clean for this."
@@ -252,7 +252,6 @@ index 2fd9bf4..36984ac 100644
 +  "The filament is out of the tool's drive gears. Pull it out of the tube by hand, from the spool side. If it does not come, press the lever on the toolhead's side: halfway it frees the filament, all the way it cuts it.": "The filament is out of the tool's drive gears. Pull it out of the tube by hand, from the spool side. If it does not come, press the lever on the toolhead's side: halfway it frees the filament, all the way it cuts it."
 +  "TOOL_ALIGN_MEASURE PROBE: the probe pin met something at Z {} over the bowl, where the bed should be open: is the build plate still on? Take it off (and anything else on the bed), then start again": "TOOL_ALIGN_MEASURE PROBE: the probe pin met something at Z {} over the bowl, where the bed should be open: is the build plate still on? Take it off (and anything else on the bed), then start again"
 +  "TOOL_ALIGN_HEIGHT T{}: the touches differ by {} mm (at most {}): filament on the tip?": "TOOL_ALIGN_HEIGHT T{}: the touches differ by {} mm (at most {}): filament on the tip?"
-+  "Check the docks and every tool, step by step": "Check the docks and every tool, step by step"
 +  "Change filament": "Change filament"
 +  "Not available": "Not available"
 +  "The nozzle moves to the spot after each change.": "The nozzle moves to the spot after each change."
@@ -261,51 +260,26 @@ index 2fd9bf4..36984ac 100644
 +  "That is as far as the purge location goes": "That is as far as the purge location goes"
 +  "X offset": "X offset"
 +  "Y offset": "Y offset"
-+  "On this printer you change the filament by hand, at the toolhead. The lever on its side frees the filament when you press it halfway and cuts it when you press it all the way. Tap Change: the screen takes you through it.": "On this printer you change the filament by hand, at the toolhead. The lever on its side frees the filament when you press it halfway and cuts it when you press it all the way. Tap Change: the screen takes you through it."
-+  "Bed height or nozzle height?": "Bed height or nozzle height?"
-+  "This test assumes that the toolheads match each other and only the bed is too high or too low, so its result moves all of them. If one toolhead prints differently from the others, run the alignment bowl again instead.": "This test assumes that the toolheads match each other and only the bed is too high or too low, so its result moves all of them. If one toolhead prints differently from the others, run the alignment bowl again instead."
-+  "Nozzle heights and X/Y": "Nozzle heights and X/Y"
-+  "Nozzle height, only {}: {:.3f} mm": "Nozzle height, only {}: {:.3f} mm"
-+  "Nozzle height: reading…": "Nozzle height: reading…"
-+  "Nozzle height saved, only T{}: {:.3f} mm": "Nozzle height saved, only T{}: {:.3f} mm"
-+  "Bed height, all toolheads": "Bed height, all toolheads"
-+  "Save moves all toolheads by this much. It is not used before that.": "Save moves all toolheads by this much. It is not used before that."
-+  "The bed height is right: nothing to save.": "The bed height is right: nothing to save."
 +  "Another test saves this one first.": "Another test saves this one first."
-+  "The printer is busy. Save once it is idle.": "The printer is busy. Save once it is idle."
-+  "Saved for all toolheads.": "Saved for all toolheads."
-+  "Bed height not saved: {}": "Bed height not saved: {}"
-+  "Tool docks": "Tool docks"
 +  "Could not start": "Could not start"
 +  "Finished": "Finished"
 +  "The heaters are off.": "The heaters are off."
 +  "It did not finish": "It did not finish"
 +  "One moment": "One moment"
 +  "Stopping": "Stopping"
-+  "only {}": "only {}"
-+  "no toolhead on the carriage": "no toolhead on the carriage"
-+  "Tool Docks": "Tool Docks"
 +  "Purge Location": "Purge Location"
 +  "Purge location": "Purge location"
 +  "From the factory spot": "From the factory spot"
 +  "Move There": "Move There"
 +  "Where the nozzle purges filament": "Where the nozzle purges filament"
-+  "Moves all toolheads up or down together. Pick any one to print the test. If only one toolhead prints too high or too low, measure its nozzle height instead: Calibration, Z offset.": "Moves all toolheads up or down together. Pick any one to print the test. If only one toolhead prints too high or too low, measure its nozzle height instead: Calibration, Z offset."
-+  "Print head": "Print head"
-+  "Clean the nozzles first": "Clean the nozzles first"
-+  "Take each tool off its dock by hand; it is heated in your hand for you to wipe. Nothing moves.": "Take each tool off its dock by hand; it is heated in your hand for you to wipe. Nothing moves."
-+  "Option 1: Paper test": "Option 1: Paper test"
 +  "Nozzle height of one toolhead; the others stay as they are. Until a sheet of paper drags lightly.": "Nozzle height of one toolhead; the others stay as they are. Until a sheet of paper drags lightly."
-+  "Option 2: Alignment bowl": "Option 2: Alignment bowl"
-+  "Nozzle height of every toolhead, measured one by one on the sensor under the build plate. The plate comes off.": "Nozzle height of every toolhead, measured one by one on the sensor under the build plate. The plate comes off."
-+  "Every toolhead too high or too low?": "Every toolhead too high or too low?"
-+  "Then the bed height is off. A test print finds it and moves all toolheads together.": "Then the bed height is off. A test print finds it and moves all toolheads together."
-+  "Test print": "Test print"
 +  "Guided run": "Guided run"
 +  "now": "now"
 +  "skipped": "skipped"
++  "Careful: the nozzle of {} is still hot. Don't touch it.": "Careful: the nozzle of {} is still hot. Don't touch it."
++  "Careful: the nozzles of {} are still hot. Don't touch them.": "Careful: the nozzles of {} are still hot. Don't touch them."
 diff --git a/translations/ru.yml b/translations/ru.yml
-index 302c65c..5f0e94a 100644
+index 81cf242..c8bf3ee 100644
 --- a/translations/ru.yml
 +++ b/translations/ru.yml
 @@ -1732,7 +1732,7 @@ translations:
@@ -315,14 +289,14 @@ index 302c65c..5f0e94a 100644
 -  "On the bowl or with a small print": "На чаше или небольшой печатью"
 +  "On the bowl or with a small print": "На чаше или по пробной печати"
    "Motor ripple": "Пульсации моторов"
-   "For fine, even lines on walls": "От мелких ровных линий на стенках"
+   "Removes fine, even lines on walls": "Убирает мелкие ровные линии на стенках"
    "Changing to the chosen nozzle...": "Установка выбранного сопла..."
-@@ -8037,3 +8037,282 @@ translations:
-   "Plastic stuck to a nozzle comes off only while it is hot. Clean the nozzles, here and on the Filament page, heats one after the other so you can wipe it. For a clog inside, use Cold Pull.": "Прилипший пластик снимается с сопла, только пока оно горячее. «Очистить сопла», здесь и на странице филамента, нагревает их по очереди, чтобы вы их протёрли. Если засор внутри, используйте «Холодная протяжка»."
-   "Heats each nozzle in turn so you can wipe it": "Нагревает сопла по очереди, чтобы их протереть"
-   "Clean the nozzles": "Очистить сопла"
+@@ -8068,3 +8068,256 @@ translations:
+   "only {}": "только {}"
+   "no toolhead on the carriage": "на каретке нет головки"
+   "On this printer you change the filament by hand, at the toolhead. The lever on its side frees the filament when you press it halfway and cuts it when you press it all the way. Tap Change: the screen takes you through it.": "На этом принтере филамент меняют вручную, у печатающей головки. Рычаг сбоку, нажатый наполовину, освобождает филамент, а нажатый до упора — обрезает. Нажмите «Изменить»: экран проведёт вас по шагам."
 +  # Kiln OS: the guided runs' questions as Klipper sends them, {} for each value
-+  # (kiln_run_text.cpp), then the Creator 5's own pages (patch 0164)
++  # (kiln_run_text.cpp), then the Creator 5's own pages (patch 0166)
 +  "Is anything in the way?": "Ничего не мешает?"
 +  "The four tools are T0 to T3, T0 nearest the door.": "Четыре головки обозначены T0–T3, T0 ближе всего к дверце."
 +  "Look at the four tools in their docks from the front. Where the carriage takes hold of them there must be no strand or blob of filament. The nozzles don't have to be clean for this.": "Посмотрите спереди на четыре головки в доках. Там, где их захватывает каретка, не должно быть нитей и комков филамента. Сопла для этого не обязательно должны быть чистыми."
@@ -548,7 +522,6 @@ index 302c65c..5f0e94a 100644
 +  "The filament is out of the tool's drive gears. Pull it out of the tube by hand, from the spool side. If it does not come, press the lever on the toolhead's side: halfway it frees the filament, all the way it cuts it.": "Филамент вышел из подающих шестерён головки. Вытяните его из трубки рукой со стороны катушки. Если он не идёт, нажмите рычаг сбоку головки: при нажатии наполовину он освобождает филамент, до упора — обрезает."
 +  "TOOL_ALIGN_MEASURE PROBE: the probe pin met something at Z {} over the bowl, where the bed should be open: is the build plate still on? Take it off (and anything else on the bed), then start again": "Щуп что-то задел на высоте Z {} над чашей, где стол должен быть открыт: печатная пластина ещё на месте? Снимите её (и всё остальное со стола) и начните снова"
 +  "TOOL_ALIGN_HEIGHT T{}: the touches differ by {} mm (at most {}): filament on the tip?": "T{}: касания расходятся на {} мм (допустимо {}): филамент на кончике сопла?"
-+  "Check the docks and every tool, step by step": "Проверить доки и каждую головку, шаг за шагом"
 +  "Change filament": "Замена филамента"
 +  "Not available": "Недоступно"
 +  "The nozzle moves to the spot after each change.": "После каждого изменения сопло переезжает в эту точку."
@@ -557,46 +530,21 @@ index 302c65c..5f0e94a 100644
 +  "That is as far as the purge location goes": "Дальше точку прочистки сдвинуть нельзя"
 +  "X offset": "Смещение по X"
 +  "Y offset": "Смещение по Y"
-+  "On this printer you change the filament by hand, at the toolhead. The lever on its side frees the filament when you press it halfway and cuts it when you press it all the way. Tap Change: the screen takes you through it.": "На этом принтере филамент меняют вручную, у печатающей головки. Рычаг сбоку, нажатый наполовину, освобождает филамент, а нажатый до упора — обрезает. Нажмите «Изменить»: экран проведёт вас по шагам."
-+  "Bed height or nozzle height?": "Высота стола или высота сопла?"
-+  "This test assumes that the toolheads match each other and only the bed is too high or too low, so its result moves all of them. If one toolhead prints differently from the others, run the alignment bowl again instead.": "Эта проверка исходит из того, что головки согласованы между собой, а слишком высоко или низко стоит только стол, поэтому результат сдвигает их все. Если одна головка печатает не так, как другие, вместо этого снова выполните измерение на чаше выравнивания."
-+  "Nozzle heights and X/Y": "Высота сопел и X/Y"
-+  "Nozzle height, only {}: {:.3f} mm": "Высота сопла, только {}: {:.3f} мм"
-+  "Nozzle height: reading…": "Высота сопла: чтение…"
-+  "Nozzle height saved, only T{}: {:.3f} mm": "Высота сопла сохранена, только T{}: {:.3f} мм"
-+  "Bed height, all toolheads": "Высота стола, все головки"
-+  "Save moves all toolheads by this much. It is not used before that.": "«Сохранить» сдвинет все головки на эту величину. До сохранения сдвиг не применяется."
-+  "The bed height is right: nothing to save.": "Высота стола верна: сохранять нечего."
 +  "Another test saves this one first.": "Перед новой проверкой этот результат будет сохранён."
-+  "The printer is busy. Save once it is idle.": "Принтер занят. Сохраните, когда он освободится."
-+  "Saved for all toolheads.": "Сохранено для всех головок."
-+  "Bed height not saved: {}": "Высота стола не сохранена: {}"
-+  "Tool docks": "Доки головок"
 +  "Could not start": "Не удалось начать"
 +  "Finished": "Готово"
 +  "The heaters are off.": "Нагреватели выключены."
 +  "It did not finish": "Не завершено"
 +  "One moment": "Подождите"
 +  "Stopping": "Остановка"
-+  "only {}": "только {}"
-+  "no toolhead on the carriage": "на каретке нет головки"
-+  "Tool Docks": "Доки головок"
 +  "Purge Location": "Точка прочистки"
 +  "Purge location": "Точка прочистки"
 +  "From the factory spot": "От заводской точки"
 +  "Move There": "К этой точке"
 +  "Where the nozzle purges filament": "Где сопло выдавливает филамент при прочистке"
-+  "Moves all toolheads up or down together. Pick any one to print the test. If only one toolhead prints too high or too low, measure its nozzle height instead: Calibration, Z offset.": "Сдвигает все головки вверх или вниз вместе. Для пробной печати выберите любую. Если слишком высоко или низко печатает только одна головка, измерьте высоту её сопла: «Калибровка», «Смещение по Z»."
-+  "Print head": "Печатающая головка"
-+  "Clean the nozzles first": "Сначала очистите сопла"
-+  "Take each tool off its dock by hand; it is heated in your hand for you to wipe. Nothing moves.": "Снимайте головки с доков по одной: каждая нагреется у вас в руке, чтобы её можно было протереть. Ничего не двигается."
-+  "Option 1: Paper test": "Способ 1: проверка бумагой"
 +  "Nozzle height of one toolhead; the others stay as they are. Until a sheet of paper drags lightly.": "Высота сопла одной головки, остальные не меняются. Пока лист бумаги не будет проходить с лёгким трением."
-+  "Option 2: Alignment bowl": "Способ 2: чаша выравнивания"
-+  "Nozzle height of every toolhead, measured one by one on the sensor under the build plate. The plate comes off.": "Высота сопла каждой головки измеряется по очереди на датчике под печатной пластиной. Пластину нужно снять."
-+  "Every toolhead too high or too low?": "Все головки слишком высоко или низко?"
-+  "Then the bed height is off. A test print finds it and moves all toolheads together.": "Значит, неверна высота стола. Пробная печать определит её и скорректирует высоту сразу всех головок."
-+  "Test print": "Пробная печать"
 +  "Guided run": "Пошаговая калибровка"
 +  "now": "сейчас"
 +  "skipped": "пропущено"
++  "Careful: the nozzle of {} is still hot. Don't touch it.": "Осторожно: сопло {} ещё горячее. Не касайтесь его."
++  "Careful: the nozzles of {} are still hot. Don't touch them.": "Осторожно: сопла {} ещё горячие. Не касайтесь их."

@@ -261,6 +261,13 @@ class AD5XSetup:
                                            minval=0.)
         self.guard_samples = config.getint('patch_guard_samples', 3,
                                            minval=1, maxval=20)
+        # Before every test patch after the first (the nozzle stayed hot
+        # while the user looked at the last one, and oozed): G-code that
+        # cleans it, e.g. a purge and wipe at the printer's purge box. Run
+        # line by line, so an abort stops it after the current one; it
+        # leaves the G-code offset alone. Empty: nothing
+        self.patch_clean = [line.strip() for line in config.get(
+            'patch_clean_gcode', '').split('\n') if line.strip()]
         # Files
         self.tuning_file = config.get(
             'tuning_file', '/home/klipper/printer_data/config/%s' % (
@@ -321,6 +328,7 @@ class AD5XSetup:
         # Runtime
         self.inline = False         # step runs inside the G-code command
         self.abort_requested = False
+        self.steps_run = 0          # until their cleanup is over too
         self.stubbed = []           # (heater, control) replaced on abort
         self.z_deltas = []
         self.z_accept = False
@@ -510,6 +518,16 @@ class AD5XSetup:
         results[key] = text
         self.results = results
     def _handle_ready(self):
+        vsd = self.printer.lookup_object('virtual_sdcard', None)
+        if vsd is not None:
+            # Every start of a file (SDCARD_PRINT_FILE, M24) goes through it
+            do_resume = vsd.do_resume
+            def start_file():
+                refusal = self.print_refusal()
+                if refusal is not None:
+                    raise self.gcode.error(refusal)
+                do_resume()
+            vsd.do_resume = start_file
         # Results of earlier steps survive restarts (variables.cfg), so the
         # summary after finish's SAVE_CONFIG restart still has them.
         saved = self._variables().get(self.name)
@@ -699,9 +717,35 @@ class AD5XSetup:
         raise self._refuse("bad_parameter", "SETUP_WIZARD_STEP: unknown "
                            "ACTION '%s'" % (action,))
     def _printing(self):
+        # (an interrupted print being continued heats and homes before its
+        # file runs)
+        resume = self.printer.lookup_object('kiln_resume', None)
+        if resume is not None and resume.resuming:
+            return True
         ps = self.printer.lookup_object('print_stats', None)
         return ps is not None and ps.get_status(
             self.reactor.monotonic()).get('state') in BUSY_STATES
+    def print_refusal(self):
+        """Why no print may start now, None when one may: a step's next
+        command would run between the lines of the file, and its cleanup
+        turns the heaters off. (A step that waits for Continue after a
+        restart isn't running.) A step's wait for the user ends by itself
+        after user_timeout."""
+        if not self.steps_run:
+            return None
+        if self.abort_requested or self.state not in ("running",
+                                                      "waiting_user"):
+            return ("The setup step '%s' is still stopping. Start the print "
+                    "again in a moment" % (self.step,))
+        if self.prompt == "clear_bed":
+            return ("No print can start yet: the setup's test print is still "
+                    "on the bed. Remove it and continue the setup (or send "
+                    "SETUP_WIZARD_STEP ACTION=accept in the console), then "
+                    "start the print again")
+        return ("No print can start while the setup step '%s' runs, it would "
+                "go on during the print. Finish the step or press Abort "
+                "there (or send SETUP_WIZARD_STEP ACTION=abort in the "
+                "console), then start the print again" % (self.step,))
     def _start(self, step, params, inline):
         error = self.printer.command_error
         if not self._known_step(step):
@@ -746,6 +790,7 @@ class AD5XSetup:
         self.prompt = None
         self.step_started = round(time.time(), 1)
         self._set("Starting", 0.)
+        self.steps_run += 1
         if inline:
             self._run_step(step, params, True)
             if self.state == "failed":
@@ -754,6 +799,11 @@ class AD5XSetup:
         self.reactor.register_callback(
             lambda e: self._run_step(step, params, False))
     def _run_step(self, step, params, inline):
+        try:
+            self._do_step(step, params, inline)
+        finally:
+            self.steps_run -= 1
+    def _do_step(self, step, params, inline):
         self.inline = inline
         try:
             # A plugin's step (plugin API 1.23); another printer: its own
@@ -1851,6 +1901,8 @@ class AD5XSetup:
         index = 0
         while True:
             self.state = "waiting_user"
+            if index:
+                self._clean_for_patch()
             self._act("printing_patch", index + 1)
             self._set("Test patch %d: press Closer until the lines touch and "
                       "flatten. Gaps or lifted edges: Closer. Squashed, "
@@ -2031,6 +2083,16 @@ class AD5XSetup:
             delta, self.z_deltas = self.z_deltas[0], self.z_deltas[1:]
             self._gcode("SET_GCODE_OFFSET Z_ADJUST=%.4f MOVE=1" % (delta,))
             self._set("Z offset %.3f mm" % (self._zoffset(),))
+    def _clean_for_patch(self):
+        """patch_clean_gcode, before another test patch. A live Z change
+        made meanwhile waits for the patch's first line, and the patch
+        guard starts after it (its baseline from the clean nozzle)."""
+        if not self.patch_clean:
+            return
+        self._act("cleaning")
+        self._set("Cleaning the nozzle for the next test patch", .5)
+        for line in self.patch_clean:
+            self._gcode(line)
     def _patch_gcode(self, index):
         """One layer, patch_size square, lines along X, beside the last
         patch; a prime line in front of it. Ends lifted, parked behind."""
@@ -2909,6 +2971,8 @@ class AD5XSetup:
         index = 0
         while True:
             self.state = "waiting_user"
+            if index:
+                self._clean_for_patch()
             self._act("printing_patch", index + 1)
             self._set("Test patch %d: Closer until the lines touch and "
                       "flatten; squashed, torn lines: Away" % (index + 1,), .5)
@@ -2973,8 +3037,9 @@ class AD5XSetup:
         modules (KILN_MODULE_STEPS, or replacing a core step): a plugin's
         step with replaces=True takes its place, whichever registers
         first. on_request: not one of the wizard's steps, only started
-        by its name (STEP=, a macro, a screen's page). True when added (False also for a Kiln module's step a
-        plugin already replaced)."""
+        by its name (STEP=, a macro, a screen's page). True when added
+        (False also for a Kiln module's step a plugin already
+        replaced)."""
         if not self.kiln:
             return False
         error = self.printer.config_error

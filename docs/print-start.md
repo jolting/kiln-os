@@ -77,7 +77,8 @@ Since v1.2. Temperatures for `PRINT_START BED=55 EXTRUDER=220 TOOL=0`.
 4. The first colour. Needed when `TOOL`'s slot (through the tool map)
    isn't the slot Kiln knows is loaded: nothing known (after a restart
    that lost it, or never loaded), another slot, a slot only guessed
-   at startup (`loaded_source` "adopted"), or no filament in the toolhead
+   at startup or whose unload failed after the cut
+   (`loaded_source` "adopted"), or no filament in the toolhead
    (its sensor on; the slot ran out or its spool was changed). No `TOOL` (or -1), or Kiln's
    IFS module off: not needed, the file's own `T<n>` loads.
    - 4a. Needed: nozzle to `EXTRUDER` (220) in the box, "Purging at the
@@ -106,6 +107,8 @@ Since v1.2. Temperatures for `PRINT_START BED=55 EXTRUDER=220 TOOL=0`.
    (`docs/ad5x/bed-weighing-board.md`, issue #111). `LEVEL=1` (mode mesh, the
    default): `BED_MESH_CALIBRATE ADAPTIVE=1` ("Bed mesh: print area";
    `ADAPTIVE=0`: "Bed mesh: whole bed"), the saved Z offset on top.
+   The mesh first touches the bed centre once and then travels 5 mm above
+   that height ("Mesh moves", below).
    `LEVEL=0` (modes auto and stock): one tare and probe at the bed centre
    ("Checking Z"), then `_CHECK_Z_APPLY`: in mode auto the drift from the
    saved mesh added to the Z offset within 0.30 mm, else a mesh of the
@@ -231,6 +234,46 @@ print goes in `local.cfg`:
 
     [gcode_macro _PRIME_LINE]
     variable_gap: 15
+
+## Mesh moves
+
+Klipper's Z 0 is the switch at the bottom of the travel, not the bed. The
+bed centre has been found at Z -1.7 and at Z -4.0 on the same printer
+(`docs/bring-up.md`; between days it moves by up to 0.5 mm), so
+`horizontal_move_z: 5` meant 6 to 9 mm up and down at every point, and a
+fixed lower height could reach the bed on another printer or another day.
+
+`BED_MESH_CALIBRATE` (`ad5x.cfg`) therefore measures it each time: after
+the tare the nozzle touches the bed centre once (`PROBE SAMPLES=1`, not
+part of the mesh), and Klipper's mesh runs with `HORIZONTAL_MOVE_Z=` that
+height + `travel_clearance` (5 mm). 5 mm covers a tilted or warped bed and
+a flat blob or string; with a bed tilted by 1 mm from corner to corner the
+nearest is about 4.3 mm. If the touch doesn't give a height for the place
+the nozzle stands at, it travels at `horizontal_move_z` as before (a
+console line says which). A touch that reads high, as the first after a
+tare can, only adds clearance. Between touches the bed drops at 10 mm/s
+(`lift_speed`) instead of the probe's 5; towards the nozzle it still moves
+at 5, with three samples and 0.1 mm tolerance.
+
+In the simulator (virtual time, bed at Z -3.8):
+
+| Mesh | Before | Now |
+|---|---|---|
+| whole bed, 25 points | 178 s | 121 s |
+| 180 x 180 mm print, 25 points | 172 s | 115 s |
+| 60 x 60 mm print, 9 points | 62 s | 44 s |
+
+In `local.cfg`:
+
+    [gcode_macro BED_MESH_CALIBRATE]
+    variable_travel_clearance: 8   # a clip on the plate; at least 3, 0: Z 5 as before
+    variable_lift_speed: 0         # lifts at the probe's 5 mm/s, as before
+
+A larger `[bed_mesh] horizontal_move_z` adds as much to the clearance, a
+smaller one is the most the nozzle rises. A `lift_speed` in `[probe]` (the
+recommend plugin has one) is kept. Not changed: the centre Z check, the
+bed soak's probing and its calibration, the bed screws and plugins that
+call `PROBE` use `[probe]`'s speeds.
 
 ## One mesh and one prime line per print (KAMP, issue #73)
 
@@ -390,8 +433,36 @@ then about 0.005 mm a minute, the frame warming), the corners up to
 A running calibration is stopped through the API (it holds the G-code
 queue, so a G-code can't): `POST /printer/ad5x_soak/abort` (Moonraker
 JSON-RPC `printer.ad5x_soak.abort`; the touch screen's Stop): heaters
-off, nothing saved. On the touch screen: Settings > Bed Heat Soak (on/off,
+off, nothing saved (during `ESTIMATE=1`'s estimate the soak is saved
+already). On the touch screen: Settings > Bed Heat Soak (on/off,
 the calibrated times, Calibrate with progress).
+
+### The Z offset on the settled bed (`ESTIMATE=1`)
+
+`BED_SOAK_CALIBRATE BED=60 ESTIMATE=1` goes on when every point has
+settled: with the bed still hot it brushes the nozzle once more (not with
+`CLEAN=0`) and runs `Z_OFFSET_ESTIMATE CLEAN=0`, which measures with the
+load cells how far past the first contact the probe fires, about a minute
+and a half. This is the moment the bed is evenly warm and no longer moves.
+The console then says the estimate with the bed and nozzle temperatures
+and the offset saved now. Nothing is changed: to use it,
+`SET_GCODE_OFFSET Z=<estimate>` (saved for every print), then check a
+first layer. The setup wizard's Z offset step starts at 0.1 mm each time
+and doesn't read it.
+
+- The nozzle is at the calibration's 140 C, where `PRINT_START`'s Z check
+  probes too. The estimate compares two heights measured at the same
+  temperature, so the nozzle's own growth cancels out; plastic on the tip
+  doesn't, so the nozzle must be clean. (The wizard's `ESTIMATE=1` measures
+  at the print temperature.)
+- The soak's result is saved before the estimate starts. An estimate that
+  fails, or Stop during it (it ends within a few seconds), leaves that
+  saved; a Stop before it saves nothing, as without `ESTIMATE=1`.
+- Left out when the bed had not settled within `MAX`.
+- A good estimate (fit r2 0.95 or better) is also kept in that
+  temperature's entry of `ad5x_bed_soak` (`estimate`, mm) until the next
+  calibration at it. Nothing reads it.
+- The touch screen's Calibrate doesn't offer it yet.
 
 On or off for every print: `BED_SOAK_ENABLE ENABLE=0` / `ENABLE=1`
 (saved; a calibration stays saved either way; `BED_SOAK_ENABLE` alone

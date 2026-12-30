@@ -890,12 +890,17 @@ text as `SETUP_WIZARD_STEP` gives in the console:
 | Reason | Message after it, for example |
 |---|---|
 | `bad_parameter` | `SETUP_WIZARD_STEP: STEP must be one of ...`, `SETUP_WIZARD_STEP: unknown ACTION '...'`, `SETUP_WIZARD_STEP: DELTA= must be between -0.5 and 0.5`, `SETUP_WIZARD_STEP: DELTA= must be a number`, `SETUP_WIZARD_STEP: Z offset would move more than 1 mm from where it started` |
-| `printing` | `SETUP_WIZARD_STEP: no setup step during a print`, `SETUP_WIZARD_STEP: no setup wizard during a print` |
+| `printing` | `SETUP_WIZARD_STEP: no setup step during a print` (also while `RESUME_INTERRUPTED` prepares one), `SETUP_WIZARD_STEP: no setup wizard during a print` |
 | `step_running` | `SETUP_WIZARD_STEP: step 'pid' is still running (ACTION=abort first)` |
 | `not_waiting` | `SETUP_WIZARD_STEP: ACTION=adjust works only while the Z offset test patch is waiting for you` |
 | `restart_needed` | `SETUP_WIZARD_STEP: extruder was left off by an aborted PID test: RESTART Klipper first` |
 | `failed` | `Can't write ...` (the wizard request flag) |
 | `internal_error` | `ad5x_setup: ...` (a bug) |
+
+The other way round (unreleased): while a step runs, waits for the user or
+cleans up, `SDCARD_PRINT_FILE`, `M24` and `RESUME_INTERRUPTED` fail with
+`No print can start while the setup step 'mesh' runs, ...`; `ACTION=abort`
+ends the step.
 
 ```json
 {"error": {"code": 400, "message": "[step_running] SETUP_WIZARD_STEP: step 'pid' is still running (ACTION=abort first)"}}
@@ -907,7 +912,9 @@ Since v0.0.1; `heaters` since v0.0.10; `estimate`, `force` and the steps
 ### /printer/ad5x_soak/abort
 
 Stops a running bed soak calibration (`BED_SOAK_CALIBRATE`, or the setup
-wizard's `soak` step) within a second: heaters off, nothing saved. A G-code
+wizard's `soak` step) within a second: heaters off, nothing saved. During
+the Z offset estimate of `ESTIMATE=1` it takes a few seconds, and the soak's
+result is saved already. A G-code
 command can't do this, because the calibration holds the G-code queue. No
 parameters. With nothing running it does nothing.
 
@@ -1263,9 +1270,10 @@ change, only the records that differ from what it writes. It isn't
 written while an enabled plugin provides the lanes (`plugin.json`
 `"provides": ["lanes"]`, plugin API 1.29): Kiln then deletes the
 `lane1`..`lane4` records it wrote, at each Klipper start, and leaves the
-namespace to the plugin. A plugin that drives the IFS without saying so
-(Happy Hare) keeps Kiln's records, empty ones when Klipper has no slots
-to read. On a tool changer (the Creator
+namespace to the plugin. The same on a printer without lanes, when
+Klipper has neither `printer.ifs_materials` nor `printer.kiln_materials`:
+one extruder and no IFS (the Neptune 4 Max), or a plugin that turns
+Kiln's part off (`enable: False`, Happy Hare). On a tool changer (the Creator
 5, no IFS) the records come from `printer.kiln_materials` the same way:
 tool n is `lane<n+1>` (`"lane": "<n>"`), and a tool whose filament switch
 reads empty (`present`) is an empty lane; set a tool with
@@ -1413,7 +1421,7 @@ The IFS (4-slot filament unit). Absent when a plugin drives the IFS
 | `version` | string | IFS firmware version |
 | `busy` | bool | An IFS operation runs |
 | `channel` | int | Slot loaded in the toolhead, 0 none |
-| `loaded_source` | string | How Kiln knows `channel`: `kiln` (a load or swap of Kiln's own; also a channel saved before this field), `user` (named: `IFS_SET_CHANNEL CHANNEL=n`, `IFS_FIND_HEAD_SLOT SLOT=n`), `adopted` (only a guess at startup: no slot saved, the toolhead sensor saw filament and the IFS pointed at that slot, e.g. a lane loaded under zMod, issue #13; also an old end that a new spool pushed up to the toolhead, and the slot of a change a power cut stopped, with filament at the toolhead: it may be cut); "" with `channel` 0. Saved (`ifs_loaded_source`), kept across restarts. An `adopted` slot isn't trusted: a swap or print start to it loads it again, its first unload must clear the toolhead sensor (else nothing is recorded as loaded and the error says why), `IFS_FIND_HEAD_SLOT` finds the slot instead of answering "known", and the setup wizard treats it as unknown. Since v1.0.0 |
+| `loaded_source` | string | How Kiln knows `channel`: `kiln` (a load or swap of Kiln's own; also a channel saved before this field), `user` (named: `IFS_SET_CHANNEL CHANNEL=n`, `IFS_FIND_HEAD_SLOT SLOT=n`), `adopted` (only a guess at startup: no slot saved, the toolhead sensor saw filament and the IFS pointed at that slot, e.g. a lane loaded under zMod, issue #13; also an old end that a new spool pushed up to the toolhead, and the slot of a change a power cut stopped, with filament at the toolhead: it may be cut; since v1.3.1 also a slot whose unload failed after the cut with filament still at the toolhead); "" with `channel` 0. Saved (`ifs_loaded_source`), kept across restarts. An `adopted` slot isn't trusted: a swap or print start to it loads it again, its first unload must clear the toolhead sensor (else nothing is recorded as loaded and the error says why; a slot Kiln knew before its unload failed stays recorded), `IFS_FIND_HEAD_SLOT` finds the slot instead of answering "known", and the setup wizard treats it as unknown. Since v1.0.0 |
 | `state` | int or null | The IFS controller's raw state byte (5 = ready); diagnostic |
 | `selected` | int or null | Slot the selector points at |
 | `inserted` | list of 4 bool | A spool was inserted in that slot and not yet fed up (stock behaviour) |
@@ -1514,7 +1522,7 @@ Plugins. Since v0.0.1.
 | `ad5x_envelope` | `enabled` (bool: jogs and console moves are limited now), `x_min`, `x_max`, `y_min`, `y_max` (numbers, mm: the safe area), `z_floor` (number, toolhead Z a hand move may not go below), `z_floor_source` (`saved_center`, `bed_mesh`, `probe` or `position_min`), `machine_minimum`, `machine_maximum` (`[x, y, z]`, the config limits); null area fields when the module could not start. From the same release `toolhead.axis_minimum`/`axis_maximum` report the safe area (Z maximum unchanged; `docs/plugin-api.md`, "Manual moves: the safe area") | v1.2.2 |
 | `ad5x_log` | `mode` (`short` or `extended`), `until` (Unix time the extended mode ends, or null) | v0.0.53 |
 | `ad5x_nozzle` | `size` (number, running nozzle mm), `saved` (number or null, `nozzle.cfg`), `local` (bool, `local.cfg` sets it), `sizes` (list of allowed sizes) | v0.0.10 |
-| `ad5x_resume` | `available` (bool: a print a power cut ended can continue), `blocked` (string, unreleased: "", or why it can't any more, `available` false), `file` (string), `z` (number, mm), `time` (number, Unix time) | v0.0.5 |
+| `ad5x_resume` | `available` (bool: a print a power cut ended can continue), `blocked` (string, unreleased: "", or why it can't any more, `available` false), `file` (string), `z` (number, mm), `time` (number, Unix time), `zoffset_base` (number or null, unreleased: a pause's Z offset step was left out of the resume, and a baby-step now counts from this saved offset; null once an offset is set) | v0.0.5 |
 | `ad5x_sound` | `speaker` (bool), `enabled` (bool), `volume` (0-100), `events` (event → file, "" off; events `startup`, `start`, `complete`, `error`, `cancelled`, `paused`, `refill`), `files` (list), `playing` (bool) | v0.0.7 |
 | `ad5x_weight` | `connected` (bool), `weight` (number: last raw bed strain-gauge reading) | v0.0.1 |
 | `ad5x_zestimate` | Empty until `Z_OFFSET_ESTIMATE` ran; then `estimate`, `press_in` (mm), `stiffness` (g/mm), `r2`, `points`, `trigger_force` (g or null), `saved` (mm or null), `drift` (g), `first_touch` | v0.0.17 |
@@ -1541,14 +1549,14 @@ are not API and may change in any release. Commands from plugins
 | `M106`, `M107` | `S` 0-255 | Part fan (`fan_generic fanM106`) | v0.0.1 |
 | `M900` | `K` `[E=extruder]` | Pressure advance, Marlin style | v0.0.1 |
 | `SET_GCODE_OFFSET` | upstream's | Wrapped: `Z`/`Z_ADJUST` are also saved as the print Z offset, each save with the console line "Z offset saved: <z> mm". Since v1.2.0 (API 1.14, issue #111), while a print is printing or paused only `Z_ADJUST` (baby-steps) is saved, as the saved offset plus the step (the live offset moves by the step; a file's `Z=` or the drift is not taken into the saved value, and the -1 to 1 mm range is checked on the value saved); a `Z=` then is applied for that print only ("... applied for this print only, not saved (baby-steps are saved)"), except from the setup wizard's Z offset step. `PRINT_END` and `CANCEL_PRINT` put the live offset back to the saved one, and so does each Klipper start (about 1 s after, only when not printing or paused, not in the setup wizard's Z offset step and Z not homed), so an idle `Z_ADJUST` moves the saved offset by the step | v0.0.1 |
-| `BED_MESH_CALIBRATE` | upstream's; `FORCE=1` | Wrapped: tares the strain gauges first; during a print, skipped after `PRINT_START`'s mesh (or another mesh of that print) unless `FORCE=1`, `PROFILE=` or `ADAPTIVE=0` (issue #73) | v0.0.1 |
+| `BED_MESH_CALIBRATE` | upstream's; `FORCE=1` | Wrapped: tares the strain gauges first; during a print, skipped after `PRINT_START`'s mesh (or another mesh of that print) unless `FORCE=1`, `PROFILE=` or `ADAPTIVE=0` (issue #73); travels 5 mm above the bed's centre, touched once first (`docs/print-start.md`) | v0.0.1 |
 | `SAVE_CONFIG` | upstream's | Wrapped: PID/shaper results go to `ad5x-tuning.cfg` | v0.0.14 |
 | `HEATER_IDLE_TIMEOUT` | `[MINUTES=]` | Show or set when idle heaters go off | v0.0.34 |
 | `KILN_Z_MODE` | `[MODE=mesh\|auto\|stock\|none]` | Show or set what `PRINT_START` does about Z before each print, saved (issue #111): `mesh` a new mesh of the print area (default), `auto` probe the bed centre and add its drift from the saved mesh to the Z offset (within 0.30 mm, else a mesh of the print area), `stock` the stock centre check, `none` (v1.2.2) no probing: the saved `default` mesh and Z offset (no `default` mesh: the start stops). A file's `LEVEL=1`/`LEVEL=0` still wins for that print. The mode for screens: `printer["gcode_macro KILN_Z_MODE"].mode` (`source`: `saved`, `legacy`, `default`) | v1.2.0 |
 | `TRASH_OFFSET` | `X=` `Y=` or `RESET=1` | Move the purge box spot | v0.0.17 |
-| `BED_SOAK_CALIBRATE` | `BED=` `[POINTS=]` ... | Measure the bed's settling (abort: `/printer/ad5x_soak/abort`) | v0.0.7 |
+| `BED_SOAK_CALIBRATE` | `BED=` `[POINTS=]` `[ESTIMATE=1]` ... | Measure the bed's settling (abort: `/printer/ad5x_soak/abort`); `ESTIMATE=1` (plugin API 1.31) then estimates the Z offset on the settled bed, without setting it | v0.0.7 |
 | `BED_SOAK_ENABLE` | `[ENABLE=0\|1]` | Soak on/off for every print | v0.0.8 |
-| `RESUME_INTERRUPTED`, `CLEAR_INTERRUPTED` | `CONFIRM=1`, `FORCE=1` | Continue / forget a print a power cut ended; resuming is refused while `printer.ifs.tube_blocked`, (unreleased) while the toolhead has no filament (`FORCE=1` goes on), and (unreleased) once Z was homed or moved since the print stopped | v0.0.5 |
+| `RESUME_INTERRUPTED`, `CLEAR_INTERRUPTED` | `CONFIRM=1`, `FORCE=1` | Continue / forget a print a power cut ended; resuming is refused while `printer.ifs.tube_blocked`, (unreleased) while the toolhead has no filament (`FORCE=1` goes on), and (unreleased) once Z was homed or moved since the print stopped, and (unreleased) while a setup step runs. Z offset steps made in the last pause that add up to more than 0.1 mm down are left out, with a message (unreleased) | v0.0.5 |
 | `LOAD_FILAMENT`, `UNLOAD_FILAMENT`, `CLEAR_NOZZLE`, `AUTO_FULL_BED_LEVEL` | | Quick actions | v0.0.1 |
 | `PURGE_FILAMENT` | `[MM=30]` `[TEMP=]` `[COOL=]` | AD5X: purge at the purge box, cool, drop and wipe the strand (Discord report #19) | (unreleased) |
 | `KILN_BED_MESH` | `[PROFILE=default]` `[BED_TEMP=60]` `[ADAPTIVE=0\|1]` | One bed mesh: heat, home, mesh, save (Discord idea #10); `ADAPTIVE=1` only the last print's area, never saved as `default` | (unreleased) |
@@ -1564,10 +1572,10 @@ are not API and may change in any release. Commands from plugins
 | Command | Parameters | | Since |
 |---|---|---|---|
 | `T0`-`T3` | | Load the slot the tool map names | v0.0.1 |
-| `IFS_LOAD` | `SLOT=` `[TEMP=]` `[HOME=1]` | Load a slot (unloads the current one first). Not homed: refused ("home the printer first (G28)"); with `HOME=1` an idle printer homes first, never during a print or a pause (`HOME=1` since v1.0.0; the touch screen sends it). The slot already loaded: as `IFS_SWAP` | v0.0.1 |
+| `IFS_LOAD` | `SLOT=` `[TEMP=]` `[HOME=1]` | Load a slot (unloads the current one first). By hand in a running print: refused, pause first (the print file's own lines pass). Not homed: refused ("home the printer first (G28)"); with `HOME=1` an idle printer homes first, never during a print or a pause (`HOME=1` since v1.0.0; the touch screen sends it). The slot already loaded: as `IFS_SWAP` | v0.0.1 |
 | `IFS_UNLOAD` | `[SLOT=]` `[TEMP=]` `[HOME=1]` | Cut and unload the nozzle; refused while `tube_blocked`. Failing after the strand left the toolhead sensor: nothing recorded as loaded, `tube_blocked` set. By hand in a running print: refused, pause first (the print file's own lines pass). A strand whose end has left the IFS feeder goes out through the nozzle at the purge box, not back. `HOME=1` as `IFS_LOAD` (`UNLOAD_FILAMENT` sends it) | v0.0.1 |
 | `IFS_FIND_HEAD_SLOT` | `[TEMP=]` `[SLOT=]` `[HOME=1]` | Filament in the toolhead from a slot Kiln doesn't know (or only adopted at startup, `loaded_source` `adopted`: that slot tried first): find the slot (cut, the extruder alone, then short pulls of each slot) and unload it; `SLOT=` names it (also pulls back a strand a power cut left in the tube) | (v1.0.0) |
-| `IFS_SWAP` | `CHANNEL=` `[TEMP=] [FLUSH=] [ROUNDS=] [PURGE=0\|1] [HOME=1]` | Colour change with purge (`HOME=1` as `IFS_LOAD`). To the slot already loaded: nothing to do, unless it was only adopted at startup (`loaded_source` `adopted`), or the toolhead is empty (its sensor on and read; not in the middle of a print, where the runout's pause comes): then it is loaded again (v1.0.0; the empty toolhead since v1.3.1) | v0.0.1 |
+| `IFS_SWAP` | `CHANNEL=` `[TEMP=] [FLUSH=] [ROUNDS=] [PURGE=0\|1] [HOME=1]` | Colour change with purge (`HOME=1` as `IFS_LOAD`). To the slot already loaded: nothing to do, unless it was only adopted at startup or its last unload failed (`loaded_source` `adopted`), or the toolhead is empty (its sensor on and read; not in the middle of a print, where the runout's pause comes): then it is loaded again (v1.0.0; the empty toolhead since v1.3.1) | v0.0.1 |
 | `IFS_EJECT` | `SLOT=` `[HOME=1]` | Pull a slot's filament out of the IFS (the loaded slot: unloads the nozzle first, refused by hand in a running print; `HOME=1` as `IFS_LOAD`) | v0.0.1 |
 | `IFS_PREFEED` | `CHANNEL=` | Feed a new spool up to the IFS | v0.0.1 |
 | `IFS_STOP` | | Stop the IFS | v0.0.1 |

@@ -485,7 +485,7 @@ index ccb7cbd..6642bd3 100644
 +        lv_subject_set_string(&save_note_,
 +                              !change ? lv_tr("The bed height is right: nothing to save.")
 +                              : refine_text.empty() ? ""
-+                                                    : lv_tr("Another test saves this one first."));
++                                                    : lv_tr("Starting another test saves this result first."));
 +        return;
 +    }
      const auto timing =

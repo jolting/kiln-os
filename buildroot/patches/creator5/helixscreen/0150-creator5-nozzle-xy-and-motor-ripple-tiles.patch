@@ -80,7 +80,7 @@ index 8d09f2a..ddbf0a0 100644
 +     TR_NOOP("On the bowl or with a small print")},
 +    {"cal_shown_motor_ripple", "cal_tone_motor_ripple", "cal_status_motor_ripple",
 +     "gcode_macro kiln_motor_ripple", "KILN_MOTOR_RIPPLE", TR_NOOP("Motor ripple"),
-+     TR_NOOP("For fine, even lines on walls")},
++     TR_NOOP("Removes fine, even lines on walls")},
 +}};
 +
 +bool same_object(const std::string& name, const char* lower) {

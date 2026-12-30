@@ -123,7 +123,11 @@ Z_MOVED = .05
 Z_MOVED_PRINT = 1.
 # The nozzle up at rest this far (mm) from the Z on file: written again
 Z_SAME = .02
-LIFT_MOVED = "the nozzle was being lifted or lowered when the power went"
+# A Z offset lowered in a pause by more than this (mm) isn't resumed with:
+# moves of up to `interval` seconds are printed again, and the nozzle would
+# press into them by as much
+STEP_KEPT = .1
+LIFT_MOVED = "the nozzle was being lifted or lowered when it stopped"
 PAUSE_MOVED = "Z moved after the print was paused"
 RESUME_MOVED = "it was being continued and the nozzle was on its way up or down"
 # Further than this (mm) off the axes: the steps don't tell where it stopped
@@ -497,6 +501,11 @@ def check_state(st):
     if pa is not None and not (isinstance(pa, list) and len(pa) == 2 and (
             pa[0] is None or nums(pa, 2))):
         return "bad pressure_advance"
+    for key in ('before_pause', 'left_out'):
+        v = st.get(key)
+        if v is not None and not (isinstance(v, list) and len(v) == 2 and
+                                  num(v[0]) and (v[1] is None or num(v[1]))):
+            return "bad Z offset step"
     mesh = st.get('mesh')
     if mesh is not None:
         pts = mesh.get('points') if isinstance(mesh, dict) else None
@@ -563,6 +572,12 @@ class Ad5xResume:
         self.looking = False       # lift_timer runs
         # In a pause at rest, on_file with its Z: the layer's state
         self.paused = None
+        # (Z offset, the saved one) at the file's last line: from there on a
+        # pause's steps count (in the state: "before_pause")
+        self.line_offset = None
+        # (step, the saved Z offset before it): a pause's step this print was
+        # continued without, until the user sets it again
+        self.left_out = None
         self.map_due = None        # the state whose tool map comes back
         self.z_base = None         # the Z motors' positions where it stopped
         self.z_offsets = []        # ... less where Klipper has them
@@ -647,9 +662,7 @@ class Ad5xResume:
             return
         self._release(self.reactor.monotonic())
         self._ends_here()
-        if self.ended_up:
-            self.lifting, self.blocked = False, ""
-            self._z_here()
+        self.lifting, self.blocked = False, ""
 
     def _ends_here(self):
         """No line moves the nozzle any more: the state goes on file with the
@@ -660,7 +673,7 @@ class Ad5xResume:
             if not self.lifting and not self.blocked:
                 self.writer.submit(dict(self.on_file, blocked=LIFT_MOVED))
             self.on_file = self._with_pos(self.on_file, pos)
-            self.ended_up = True
+        self.ended_up = True
 
     def _remove(self):
         # Returns at once: the writer's thread removes it, behind a write
@@ -669,7 +682,7 @@ class Ad5xResume:
         self.running = False
         self.blocked = ""
         self.taken = []
-        self.lifted = self.paused = self.map_due = None
+        self.lifted = self.paused = self.map_due = self.left_out = None
         self.lifting = False
         self.writer.remove()
 
@@ -771,23 +784,32 @@ class Ad5xResume:
                 or st.get('blocked') and self.blocked):
             # (blocked in an earlier session: for good)
             return
-        if (self.lifting and self.running and not self.z_homed
-                and not self._rests()):
+        if ((self.lifting and self.running or self.ended_up)
+                and not self.z_homed and not self._rests()):
             return                  # (the file refuses)
+        if (self.ended_up and not self.z_homed
+                and not self.printer.is_shutdown()
+                and self._z_known(self.toolhead.get_position()[2])):
+            # Where the print's last moves have left the nozzle
+            pos = self.toolhead.get_position()
+            self.on_file = st = self._with_pos(st, pos)
+            self._z_here()
         moved = self._z_moved() - self.z_lifted
         why = ""
         if self.z_homed:
             why = "Z was homed after it stopped"
         elif abs(moved) > self.z_limit:
-            why = "Z moved %.2f mm after it stopped" % (moved,)
+            # (the moves a shutdown cut off, the pause's own lift, the IFS
+            # module's in it: nobody else moved it)
+            why = (LIFT_MOVED if self.printer.is_shutdown() or self.running
+                   and (self.paused is None or self.ifs_moved) else
+                   "Z moved %.2f mm after it stopped" % (moved,))
         elif self.paused is not None and self._pause_left():
             why = PAUSE_MOVED       # (queued: the nozzle is on its way)
         if not why and (self.blocked or self.ended_up):
             # Z is back, or only on its way through there (a shutdown cut
             # the moves off: nobody knows where)
             if not self.printer.is_shutdown() and self._rests():
-                if self.ended_up:
-                    self._z_here()
                 self.blocked, self.ended_up = "", False
                 self.writer.submit(st)
             return
@@ -870,6 +892,10 @@ class Ad5xResume:
 
     def _before_line(self, line):
         # Runs for every line of a print: nearly all end at the first return
+        z = self.gcode_move.homing_position[2]
+        if (self.line_offset is None or z != self.line_offset[0]
+                or self.layer is None):
+            self.line_offset = (z, self._saved_offset())
         if self.map_due is not None:
             self._restore_map()
         layer = self.layer
@@ -882,8 +908,19 @@ class Ad5xResume:
         has_z = 'Z' in line
         if has_z and line.lstrip()[:1] in ('G', 'g'):
             self.line_z = None
+            if layer is None:
+                self._leaves_start()
         elif same or not self._up():
             self.line_z = gz        # (a macro's lift stays one until then)
+        if (line[:1] in ('T', 't') and layer is not None and not self._up()
+                and self._changes(line)):
+            # Everything before the colour change is printed: a print
+            # continued after it must not print that again in the new colour
+            self._take(self.reactor.monotonic(), self._mark())
+            if self.taken:              # (the change lifts the nozzle)
+                self.before_lift = self.taken[-1][0] or 0
+            self.want, self.leave = True, None
+            return
         if same and not self.want and not has_z and self.leave is None:
             return
         if has_z:
@@ -903,9 +940,13 @@ class Ad5xResume:
             return
         self.line_z = gz
         mark, self.leave = self.leave, None
-        if self.lifting or self.blocked or self.lifted or self.paused:
-            mark = None             # (it isn't on its way there yet)
-        if same and not self.want:
+        if (layer is None or self.lifting or self.blocked or self.lifted
+                or self.paused):
+            # It isn't on its way there yet, or (layer 1) it comes from
+            # wherever the print's start or a command after it left it
+            mark = None
+        # (lifted: the file has the Z of up there, this line is on the layer)
+        if same and not self.want and self.lifted is None:
             return
         now = self.reactor.monotonic()
         # (a vase, Z in the lines that print: one a second, evenly)
@@ -917,6 +958,23 @@ class Ad5xResume:
             self.layer = (gz, tz)
             if new:
                 self.take_times = self.take_times[1:] + [now]
+
+    def _leaves_start(self):
+        """The file moves Z before its first line that prints: a state from
+        where the print's start left the nozzle doesn't fit any more"""
+        if self.taken:
+            self.before_lift = self.taken[-1][0] or 0
+        if (self.running and not self.lifting and not self.blocked
+                and self.lifted is None and self.paused is None):
+            self._offer(self.on_file)
+
+    def _changes(self, line):
+        """line is a tool change of the IFS to a slot that isn't loaded"""
+        tool = line[1:].split(';')[0].strip()
+        ifs = self._ifs_state(self.reactor.monotonic())
+        return (ifs is not None and tool.isdigit()
+                and int(tool) < len(ifs['tool_map'])
+                and ifs['tool_map'][int(tool)] != ifs['channel'])
 
     def _mark(self):
         """A list that gets the print time at which the moves queued so far
@@ -1020,10 +1078,13 @@ class Ad5xResume:
                 self.gcode_move.last_position[2] - self.line_z >= MESH_STEP)
 
     def _above(self, st, gz):
-        """The G-code Z gz isn't the layer's of st: a Z hop of the file, or
-        a macro that ended somewhere else"""
-        return abs(gz - st['gcode_position'][2]
-                   - st['homing_origin'][2]) >= MESH_STEP
+        """The G-code Z gz isn't the layer's, or not that of st: a Z hop of
+        the file, or a macro that ended somewhere else (st of a tool change
+        can be in a hop itself)"""
+        return (self.layer is not None
+                and abs(gz - self.layer[0]) >= MESH_STEP
+                or abs(gz - st['gcode_position'][2]
+                       - st['homing_origin'][2]) >= MESH_STEP)
 
     def _hold(self, gz, st):
         """As soon as Z leaves gz the file refuses, then st (_watch_down)"""
@@ -1147,6 +1208,51 @@ class Ad5xResume:
             self.want = self.layer is not None
         return self._watch_up(eventtime)
 
+    def _offset(self):
+        """The Z offset now"""
+        return self.gcode_move.get_status(
+            self.reactor.monotonic())['homing_origin'][2]
+
+    def _saved_offset(self):
+        """The Z offset saved for the next print (None: none), without a step
+        that this print was continued without"""
+        if self.left_out is not None:
+            return self.left_out[1]
+        sv = self.printer.lookup_object('save_variables', None)
+        z = sv.allVariables.get('zoffset') if sv is not None else None
+        z = z.get('z') if isinstance(z, dict) else None
+        return (z if isinstance(z, (int, float)) and not isinstance(z, bool)
+                and math.isfinite(z) else None)
+
+    def _with_offset(self, st):
+        """st with the Z offset of now, the nozzle as much higher or lower,
+        and with the one from before the pause"""
+        z = self._offset()
+        o, pos = list(st['homing_origin']), list(st['toolhead_position'])
+        before = list(self.line_offset or st.get('before_pause')
+                      or (o[2], None))
+        if z == before[0]:
+            before = None
+        gone = self.left_out is None and 'left_out' in st
+        if z == o[2] and before == st.get('before_pause') and not gone:
+            return st
+        st = {k: v for k, v in st.items()
+              if k != 'before_pause' and not (gone and k == 'left_out')}
+        st['homing_origin'] = o[:2] + [z] + o[3:]
+        st['toolhead_position'] = pos[:2] + [pos[2] + (z - o[2])]
+        if before is not None:
+            st['before_pause'] = before
+        return st
+
+    def _z_step(self, z):
+        """A Z offset step made in the pause, and Z z is where the pause left
+        it or as much higher or lower: nothing else has moved it"""
+        if self.paused is None:
+            return False
+        step = self._offset() - self.on_file['homing_origin'][2]
+        off = z - self.on_file['toolhead_position'][2]
+        return step != 0. and min(abs(off), abs(off - step)) < Z_SAME
+
     def _pause_left(self):
         """Z is on its way from where the pause left it"""
         return abs(self.toolhead.get_position()[2]
@@ -1162,14 +1268,16 @@ class Ad5xResume:
         busy = bool(getattr(self.printer.lookup_object('ifs', None), 'busy',
                             False))
         self.ifs_moved = self.paused is not None and (busy or self.ifs_moved)
+        pos = self.toolhead.get_position()[:3]
+        z = pos[2]
+        step = self._z_step(z)
         if (self.z_homed or self.printer.is_shutdown() or self.taken
                 or self.blocked and self.paused and not self.ifs_moved
-                or self.paused and self.lifted
+                and not step
+                or self.paused and self.lifted and not step
                 or self.gcode.get_mutex().test() and not busy):
             self.rests = None
             return
-        pos = self.toolhead.get_position()[:3]
-        z = pos[2]
         if self.rests is None or self.rests[0][2] != z:
             self.rests = (pos, self._mark())
         pos, mark = self.rests
@@ -1182,15 +1290,20 @@ class Ad5xResume:
             if self.lifted is not None:
                 st = self.lifted[1]
                 self.writer.drop(self.lifted[2])
-            up = self._with_pos(st, pos)
-            if (self.blocked or self.lifting or abs(
+            moved = self._with_offset(st)
+            up = self._with_pos(moved, pos)
+            if (self.blocked or self.lifting or moved is not st or abs(
                     z - self.on_file['toolhead_position'][2]) >= Z_SAME):
                 self.writer.submit(up)
             self.lifting = False
-            self.paused, self.on_file, self.blocked = st, up, ""
+            self.paused, self.on_file, self.blocked = moved, up, ""
             self._z_here()
-        elif self.blocked:
-            self.on_file, self.blocked = self._with_pos(self.on_file, pos), ""
+        elif self.blocked or step:
+            if self.lifted is not None:
+                self.writer.drop(self.lifted[2])
+            self.paused = self._with_offset(self.paused)
+            self.on_file = self._with_pos(self._with_offset(self.on_file), pos)
+            self.blocked = ""
             self.writer.submit(self.on_file)
             self._z_here()
         elif self._pause_left():
@@ -1207,7 +1320,11 @@ class Ad5xResume:
         if self.lifted is not None:
             self.writer.drop(self.lifted[2])
         self.paused = self.lifted = None
-        if self.blocked or abs(up['toolhead_position'][2]
+        # (the print goes on with the pause's step: it is the print's now)
+        step = 'before_pause' in st
+        if step:
+            st = {k: v for k, v in st.items() if k != 'before_pause'}
+        if self.blocked or step or abs(up['toolhead_position'][2]
                                - st['toolhead_position'][2]) >= Z_SAME:
             self._offer(st)
         self.on_file = st
@@ -1346,7 +1463,11 @@ class Ad5xResume:
                 return
             if vsd.get_status(now)['file_position'] == self.last_pos:
                 return
-            self._take(now, self._mark())
+            if self._take(now, self._mark()):
+                # Before layer 1 no line of the file has set it: a lift that
+                # follows (a command that waited for PRINT_START's end)
+                # counts from here
+                self.line_z = self.gcode_move.last_position[2]
     saved_at = None
     z_line = False      # the file moved Z since _watch_down's last look
 
@@ -1364,6 +1485,13 @@ class Ad5xResume:
             obj = lookup(name, None)
             if obj is not None:
                 heaters[name] = obj.get_status(eventtime)['target']
+        if not heaters.get('extruder', 1.):
+            # Turned off by hand in a print (the bed too): a resume needs what
+            # it printed with so far
+            st = (self.taken[-1][1] if self.taken else
+                  self.on_file if self.running else None)
+            if st is not None and st['heaters'].get('extruder'):
+                heaters = dict(st['heaters'])
         ext = lookup('extruder', None)
         pa = None
         if ext is not None:
@@ -1401,6 +1529,7 @@ class Ad5xResume:
             'fan': fan.get_status(eventtime)['speed'] if fan else 0.,
             'mesh': mesh,
             'ifs': self._ifs_state(eventtime),
+            **({'left_out': list(self.left_out)} if self.left_out else {}),
         }
 
     def _ifs_state(self, eventtime):
@@ -1419,6 +1548,9 @@ class Ad5xResume:
             'file': os.path.basename(s['file']) if s else "",
             'z': s['gcode_position'][2] if s else 0.,
             'time': s['time'] if s else 0.,
+            # The saved Z offset to count the user's next step from, while
+            # a pause's step is left out (ad5x.cfg, SET_GCODE_OFFSET)
+            'zoffset_base': self.left_out[1] if self.left_out else None,
         }
 
     # --- resuming -----------------------------------------------------------
@@ -1478,9 +1610,17 @@ class Ad5xResume:
                 f(pa[0]), f(pa[1])))
         if nozzle:
             out.append("M109 S%s" % f(nozzle))
-        # Above the resume point, prime, then down onto it
-        out += ["G90", "G1 X%s Y%s F6000" % (f(gx), f(gy)),
-                "M83", "G1 E%s F300" % f(self.prime),
+        # Above the resume point, prime, then down onto it. A point in the
+        # purge box (the file's own change G-code was there already): along
+        # Y into it, as _PURGE_BOX goes; one move in X and Y from the homing
+        # corner would pass the waste chute lever (Discord report #7)
+        front = self._box_front()
+        if front is not None and gy + oy > front + .5:
+            out += ["G90", "G1 X%s Y%s F6000" % (f(gx), f(front - oy)),
+                    "G1 Y%s F3000" % f(gy)]
+        else:
+            out += ["G90", "G1 X%s Y%s F6000" % (f(gx), f(gy))]
+        out += ["M83", "G1 E%s F300" % f(self.prime),
                 "_KILN_RESUME_Z MOVES=1", "G1 Z%s F600" % f(gz),
                 "_KILN_RESUME_Z MOVES=0"]
         if st['absolute_extrude']:
@@ -1511,6 +1651,14 @@ class Ad5xResume:
             out.append("NOZZLE_GUARD ARM=1")
         return out
 
+    def _box_front(self):
+        """Y of the purge box's front edge, as ad5x.cfg's _KILN_LEAVE_BOX has
+        it (the .5 above too); None on a printer without that box"""
+        box = self.printer.lookup_object('gcode_macro _PURGE_BOX_POS', None)
+        if box is None:
+            return None
+        return 220. + float(box.get_status(self.reactor.monotonic())['dy'])
+
     def _real_z(self, tz):
         """Where Z is now, tz where the state has it: the same print's
         Klipper still knows it. Else also up by a resume that failed."""
@@ -1527,10 +1675,12 @@ class Ad5xResume:
         when a power cut in a colour change left a strand there that isn't
         known to be through to the nozzle: no slot recorded (or no record at
         all), another one than the print's only guessed at the start, the
-        strand cut while it moved, or an old end loose in there. A
-        load needs all axes homed, and homing Z would lose the print's place,
-        so the way there is a pause: PAUSE waits for the end of the resume's
-        script and comes before the file's next line."""
+        strand cut while it moved, or an old end loose in there; or when an
+        unload failed after its cut in this session (cut_source, over once
+        the slot is loaded). A load needs all axes homed, and homing Z would
+        lose the print's place, so the way there is a pause: PAUSE waits for
+        the end of the resume's script and comes before the file's next
+        line."""
         empty = getattr(ifs, '_head_empty', None)
         if empty is None:
             return
@@ -1548,6 +1698,7 @@ class Ad5xResume:
         now = ifs.channel
         loose = getattr(ifs, 'end_loose', False)
         guess = getattr(ifs, 'channel_source', "") == "adopted"
+        cut = getattr(ifs, 'cut_source', "")
         hint = ""
         if empty() or getattr(ifs, 'tube_left', 0):
             why = "the toolhead has no filament"
@@ -1555,8 +1706,10 @@ class Ad5xResume:
                     "slot before that if it ran out)"
                     % ("slot %d" % (chan,) if chan else "the print's slot",
                        chan or "n"))
-        elif now and (loose or self.strand_cut):
+        elif now and (loose or self.strand_cut or cut):
             why = ("only a loose end of filament is in the toolhead" if loose
+                   else "the unload of slot %d failed, so its filament may be "
+                   "cut and not reach the nozzle" % (now,) if cut
                    else "the power went while filament was on its way in or "
                    "out of the toolhead, so it isn't known whether it is "
                    "through to the nozzle")
@@ -1594,6 +1747,26 @@ class Ad5xResume:
             "Z, and the print's place would be lost. Send RESUME_INTERRUPTED "
             "CONFIRM=1 FORCE=1 and, while it still heats, PAUSE: it then "
             "pauses before it prints. %s, then RESUME.%s" % (why, what, hint))
+
+    def _leave_out(self, gcmd, st):
+        """st without a Z offset step from the pause that would press the
+        nozzle into the lines printed again (STEP_KEPT)"""
+        before = st.get('before_pause')
+        if before is not None:
+            st = {k: v for k, v in st.items() if k != 'before_pause'}
+            o = st['homing_origin']
+            step = o[2] - before[0]
+            if step < -STEP_KEPT - 1e-6:    # (exactly -0.1 is kept)
+                st.pop('left_out', None)
+                st['homing_origin'] = o[:2] + [before[0]] + o[3:]
+                st['left_out'] = [step, before[1]]
+        if st.get('left_out') is not None:
+            gcmd.respond_info(
+                "RESUME_INTERRUPTED: The Z offset step of %.2f mm from the "
+                "pause was left out, so the nozzle can't press into the "
+                "print. Set it again while the print runs."
+                % (st['left_out'][0],))
+        return st
 
     def _saved_map(self, st, ifs):
         """The tool map in st as far as this IFS has its tools and slots,
@@ -1656,6 +1829,10 @@ class Ad5xResume:
         if ps.get_status(self.reactor.monotonic())['state'] in (
                 "printing", "paused"):
             raise gcmd.error("RESUME_INTERRUPTED: a print is running")
+        setup = self.printer.lookup_object('kiln_setup', None)
+        refusal = setup.print_refusal() if setup is not None else None
+        if refusal is not None:
+            raise gcmd.error("RESUME_INTERRUPTED: " + refusal)
         self._wait_moves()
         self._watch_z()
         if self.blocked:
@@ -1676,6 +1853,7 @@ class Ad5xResume:
                              % (st['file'],))
         self._refuse_head(gcmd, st, ifs)
         self._tell_map(gcmd, st, ifs)
+        st = self._leave_out(gcmd, st)
         if not gcmd.get_int('CONFIRM', 0):
             gcmd.respond_info(
                 "RESUME_INTERRUPTED: %s at Z %.2f, byte %d. The bed must not "
@@ -1721,7 +1899,7 @@ class Ad5xResume:
         # The file runs: Z is on the print again
         self.saved = self.xy_base = None
         self.running = True
-        self.map_due = st
+        self.map_due, self.left_out = st, st.get('left_out')
         self._z_here(Z_MOVED_PRINT)
         self.z_offsets = self._z_offset()
         if self.mcu.is_fileoutput():
@@ -1746,7 +1924,8 @@ class Ad5xResume:
 
     def _goes_on(self):
         """The file runs on where the nozzle is now, or will be in a moment"""
-        self.line_z = self.gcode_move.last_position[2]
+        self.line_z = gz = self.gcode_move.last_position[2]
+        self.layer = (gz, self.toolhead.get_position()[2])
         self._offer(self.on_file)
 
     def restore_mesh(self):
@@ -1810,6 +1989,11 @@ class Ad5xResume:
         while not self.writer.idle() and self.reactor.monotonic() < end:
             self.reactor.pause(self.reactor.monotonic() + .02)
 
+    def step_set(self):
+        """_KILN_Z_STEP_SET: the user has set the Z offset again, or another
+        print starts with the saved one"""
+        self.left_out = None
+
     def cmd_CLEAR_INTERRUPTED(self, gcmd):
         self._remove()
         gcmd.respond_info("Interrupted print forgotten")
@@ -1844,6 +2028,7 @@ def load_config(config):
     gcode.register_command("_KILN_RESUME_MESH", mesh)
     gcode.register_command("_KILN_RESUME_Y_BACKOFF", backoff)
     gcode.register_command("_KILN_RESUME_Z", resume_z)
+    gcode.register_command("_KILN_Z_STEP_SET", lambda gcmd: obj.step_set())
     # Kiln's name too (docs/devices.md, "Kiln names"): [ad5x_resume] is also
     # printer.kiln_resume on the AD5X, for good; another printer's config has
     # [kiln_resume] (kiln_resume.py) and only that name

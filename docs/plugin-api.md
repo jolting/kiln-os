@@ -8,11 +8,11 @@ with any system update ("Public and internal names" below).
 
 ## Version
 
-Current: **1.29**.
+Current: **1.31**.
 
 - In Klipper: `printer.ad5x_plugins.api_version` (also printed by
   `LIST_PLUGINS`).
-- On the system: `AD5X_PLUGIN_API="1.29"` in `/usr/lib/os-release`
+- On the system: `AD5X_PLUGIN_API="1.31"` in `/usr/lib/os-release`
   (`/etc/os-release`), for scripts.
 - In the code: `PLUGIN_API_VERSION` in `klipper/common/extras/ad5x_plugins.py`
   (the build copies it to os-release). `tools/test_plugin_api_doc.py`
@@ -81,7 +81,8 @@ they are loaded".
 | 1.26 | 2026-12-18 | v1.3.0 | More than four IFS slots behind a splitter board (IFS Jacker, LaneTag Hub; PR #126 by DIEHARDave): `[ifs] channels` (`auto`, the default: F13's `channel_count`, else 4; or 1-16), `printer.ifs.board_channels` (the splitter's count, null for a plain IFS); `printer.ifs` and `printer.ifs_materials` per-slot fields, `tool_map`, `tune.load_dist` and `refill_backups` cover slots 1-n; `T4` up to `T<n-1>` are the IFS module's commands, registered while the count covers them. A lower count from the board is used outside a print only, after two F13 replies in a row agree; a saved loaded slot above the count counts as unknown. With one IFS nothing changes |
 | 1.28 | 2026-12-20 | v1.3.0 | A Moonraker component can take sliced `.3mf` uploads over from Kiln's unpack (Moonraker patch 0016, "Moonraker"): `file_manager.kiln_3mf_hand_over("<component>", outputs=None)`, `kiln_3mf_hand_over(None)` gives them back; with `outputs`, a print started by the `.3mf`'s name starts the G-code the component wrote for it (several: refused with the list, 400 `bad_3mf`). Detect it with `hasattr(file_manager, "kiln_3mf_hand_over")`. HelixPrint 1.5.4+kiln.2 uses it. Nothing changes without a component that calls it |
 | 1.29 | 2026-12-21 | next | Several tools on one printer (the Creator 5; "Several tools" below): `KILN_TOOL_TEMP`, `KILN_REQUIRE_TOOL`, kiln-tools.cfg's `M104`, `M109`, `SET_HEATER_TEMPERATURE` and `M900`, `SET_PRESSURE_ADVANCE` `T=`, `ACTIVATE_EXTRUDER` and `TURN_OFF_HEATERS` wrapped, `printer.kiln_tools`; each tool's material (`KILN_SET_MATERIAL`, `KILN_MATERIALS`, `printer.kiln_materials`, "A plugin that manages the filament"); the nozzle wiper (`KILN_NOZZLE_WIPE`, `KILN_NOZZLE_WIPER`, `NOZZLE_WIPER_SETUP`, `printer.kiln_nozzle_wipe`); `printer.kiln_tool_offsets` and `printer.kiln_print_start` `cancel`; `plugin.json` `provides` `"lanes"`; a plugin's `parts` checked as its `plugin.cfg` is (Klipper's parser, names reserved by Kiln); the `motion.drivers` parameter `type` (`tmc`, `integrated`; docs/devices.md) for `hardware` `params`. A GPIO line's pull-up or pull-down, asked for when a plugin opens it through the GPIO character device, reaches the X2600 pin controller on both kernels ("GPIO pull-up and pull-down", issue #130). On 1.28 and older the pull flag is accepted and ignored: require 1.29 for a plugin that depends on the pull. Nothing else changes; on a printer with one hotend none of the new multi-tool modules is loaded. The IFS: `IFS_FILE_FIRST_TOOL` and `printer.ifs.file_first_tool` (the printing file's first tool change, for a start G-code without `TOOL=`; zmod-compat 1.7.0's `START_PRINT` uses it) |
-| 1.30 | 2026-12-28 | next | Setup steps: `SETUP_WIZARD_STEP ACTION=show` shows a step's open question again after its prompt was closed; `ask(..., until=)` takes an answer the printer sees by itself; `register_step(..., on_request=True)` adds a step that is only started by its name. The nozzle wiper: `KIND=pad` (a pad fixed beside the purge spot) for `KILN_NOZZLE_WIPER`, `TRACE=1` for `KILN_NOZZLE_WIPE`. Nothing else changes. `PLUGIN_API_VERSION` still says 1.29 until the release that has this |
+| 1.30 | 2026-12-28 | next | Setup steps: `SETUP_WIZARD_STEP ACTION=show` shows a step's open question again after its prompt was closed; `register_step(..., on_request=True)` adds a step that is only started by its name. The nozzle wiper: `KIND=pad` (a pad fixed beside the purge spot) for `KILN_NOZZLE_WIPER`, `TRACE=1` for `KILN_NOZZLE_WIPE`. `lane_data`: with `[ifs]` or `[kiln_materials]` `enable: False` Kiln writes no lanes and deletes the ones it wrote, also without `"provides": ["lanes"]` (before: four empty lanes; PR #143 by DIEHARDave). Nothing else changes; a plugin made for 1.29 runs as it is |
+| 1.31 | 2026-12-29 | next | Setup steps: `ask(..., until=)` takes an answer the printer sees by itself. `BED_SOAK_CALIBRATE ESTIMATE=1`. Nothing else changes; a plugin made for 1.30 runs as it is |
 
 **1.5\*** marks the few items that came with a later 1.5 release:
 `LOG_MODE` and `printer.ad5x_log` (v0.0.53), `printer.ad5x_soak.cancel`
@@ -708,7 +709,7 @@ Helpers for the handler (all on the same object):
 | `place_nozzle()` | Z can't home: motors off, the owner puts the nozzle `place_height` (20 mm) over the bed centre by hand (prompt `place_nozzle`), X and Y home, Z is set there. Returns that Z |
 | `paper_test(command)` | Run a command that opens Klipper's manual probe (`PROBE_CALIBRATE`, `PROBE_EDDY_CURRENT_CALIBRATE`), and wait for the paper test (prompt `paper_test`, `ACTION=adjust DELTA=` and `ACTION=accept`) |
 | `heat_and_wait(targets, progress=(0., 1.))` | Heaters `{name: temp}` on, wait within 1 C |
-| `ask(title, text, buttons, prompt=None, until=None)` | A question with buttons `[(label, key[, style])]`; returns the key pressed. The answer is `SETUP_WIZARD_STEP ACTION=answer ANSWER=<key>` (the buttons send it; a key `accept` also takes `ACTION=accept`); `printer.kiln_setup.prompt` is `prompt` (default: the step's name). A prompt closed without an answer leaves the step waiting: `ACTION=show`, or the same step started again with the same parameters, shows it again (1.30). No answer in `user_timeout`: a command error. `until` is called while it waits, about ten times a second; a value it returns is the answer, for what the printer sees by itself (a tool back in its dock; 1.30) |
+| `ask(title, text, buttons, prompt=None, until=None)` | A question with buttons `[(label, key[, style])]`; returns the key pressed. The answer is `SETUP_WIZARD_STEP ACTION=answer ANSWER=<key>` (the buttons send it; a key `accept` also takes `ACTION=accept`); `printer.kiln_setup.prompt` is `prompt` (default: the step's name). A prompt closed without an answer leaves the step waiting: `ACTION=show`, or the same step started again with the same parameters, shows it again (1.30). No answer in `user_timeout`: a command error. `until` is called while it waits, about ten times a second; a value it returns is the answer, for what the printer sees by itself (a tool back in its dock; 1.31) |
 | `result(text)`, `needs_save()` | The step's line in the summary (`results.<step>`); something waits for Save (`pending_save`) |
 | `settings(section)`, `pending(section)` | A section as Klipper read it; its options set this session and not saved yet |
 | `step_done(message=None)`, `step_failed(message)` | End the step here (failed: a command error) |
@@ -744,9 +745,9 @@ IFS does:
 - If it writes Moonraker's `lane_data` itself, its `plugin.json` says
   `"provides": ["lanes"]` (with `requires_os` 1.29 or later): while it is
   enabled, Moonraker's `kiln_lanes` writes no `lane_data` and deletes the
-  `lane1`..`lane4` records Kiln wrote (at each Klipper start). Without
-  it, Kiln keeps writing the lanes, empty ones when there is nothing to
-  read.
+  `lane1`..`lane4` records Kiln wrote (at each Klipper start). With
+  `[kiln_materials]` `enable: False` Kiln has no lanes to write either,
+  and does the same (1.30; before, it kept writing empty ones).
 - It replaces `LOAD_FILAMENT`, `UNLOAD_FILAMENT` and `PURGE_FILAMENT`
   (print.cfg) with its own `[gcode_macro ...]` as it needs (plugins.cfg
   comes after print.cfg). Kiln's work only with the tool's own extruder,
@@ -821,9 +822,10 @@ scripts with `ROOT=1`); it must not flash the IFS itself. With
   then makes no `printer.ifs`, `printer.ifs_materials` or `IFS_*`
   commands (the section's other options, such as templates, are
   accepted and unused), and the setup wizard skips its IFS step.
-  Moonraker's `kiln_lanes` keeps writing `lane_data` (four empty lanes
-  then) unless the plugin also says `"provides": ["lanes"]` (1.29, as
-  above).
+  Moonraker's `kiln_lanes` then has no lanes to write: it writes no
+  `lane_data` and deletes the records Kiln wrote, as with
+  `"provides": ["lanes"]` (1.30; before, it wrote four empty lanes unless
+  the plugin said so).
   `PRINT_START` loads no first tool then (it checks `'ifs' in printer`);
   the slicer's tool change does.
 - `T0`-`T3` (`ifs.cfg`) are Kiln's IFS swaps, and `UNLOAD_FILAMENT`
@@ -996,7 +998,7 @@ stable plugin interface.
 | `M900` | `K=` `[E=]` | Pressure advance, Marlin style | 1.0 |
 | `SET_GCODE_OFFSET` | Klipper's; `Z=`/`Z_ADJUST=` also saved as `zoffset` | Print Z offset. 1.13: a Z offset outside the macro's `min_z`..`max_z` (-1.0 to 1.0 mm, without `_CHECK_Z_APPLY`'s `drift`) is refused, nothing set or saved. 1.14 (issue #111): every save prints "Z offset saved: <z> mm"; while `printer.print_stats.state` is `printing` or `paused` only `Z_ADJUST=` is saved, as the saved `zoffset` (else `unit.cfg` `z_offset`) plus the step, range-checked on that value (from the live offset while `printer.ad5x_setup` is in its `zoffset` step, `running` or `waiting_user`), a `Z=` is applied and not saved (one console line says so), except while `printer.ad5x_setup` is in its `zoffset` step with state `running`; `PRINT_END` and `CANCEL_PRINT` set `_CHECK_Z_APPLY` `drift` to 0 and the live offset to the saved one (no move); so does each Klipper start, about 1 s after, when print_stats is not `printing`/`paused`, the wizard is not in its `zoffset` step and Z is not homed | 1.0 |
 | `M190` | `S=<°C>` or `R=<°C>` (Marlin's) | 1.14: Kiln's macro, Klipper's own renamed `M190.1`. `S` sets the bed and waits only until it is within 1 °C below (through `_PRINT_START_WAIT`, which a cancel ends), never for it to cool down, as Marlin and Flashforge's firmware; `R` waits either way (`M190.1`); `S0` or no `S` sets the bed off without waiting. Before 1.14 Klipper's `M190`, which waits within 1 °C either way | 1.0 |
-| `BED_MESH_CALIBRATE` | Klipper's; 1.7: `FORCE=1` | Tares the strain gauges first, saves the centre Z after; 1.7: while a print runs, skipped after `PRINT_START`'s mesh (or another mesh) of that print (a console line says so) unless `FORCE=1`, `PROFILE=` or `ADAPTIVE=0` (issue #73); unreleased: `ADAPTIVE=1` without object labels meshes the whole bed without saving a profile (the bed stands in as the object `_KILN_WHOLE_BED` in `printer.exclude_object` meanwhile), so `default` and `ad5x_center_z` stay a pair; a full mesh keeps the one in printer.cfg's centre in `ad5x_center_kept`, put back at Klipper start when the new mesh wasn't saved | 1.0 |
+| `BED_MESH_CALIBRATE` | Klipper's; 1.7: `FORCE=1` | Tares the strain gauges first, saves the centre Z after; 1.7: while a print runs, skipped after `PRINT_START`'s mesh (or another mesh) of that print (a console line says so) unless `FORCE=1`, `PROFILE=` or `ADAPTIVE=0` (issue #73); unreleased: `ADAPTIVE=1` without object labels meshes the whole bed without saving a profile (the bed stands in as the object `_KILN_WHOLE_BED` in `printer.exclude_object` meanwhile), so `default` and `ad5x_center_z` stay a pair; a full mesh keeps the one in printer.cfg's centre in `ad5x_center_kept`, put back at Klipper start when the new mesh wasn't saved; unreleased: touches the bed centre once first (`printer.probe.last_probe_position` is that touch afterwards, or the centre probe's after a full mesh), travels `travel_clearance` (5 mm) above it and lifts at `lift_speed` (10 mm/s), unless `HORIZONTAL_MOVE_Z=`, `LIFT_SPEED=` or `METHOD=` is given; ends at `[bed_mesh] horizontal_move_z`, also after a full mesh | 1.0 |
 | `LINE_PURGE`, `VORON_PURGE` | `FORCE=1` | The zmod-compat plugin's (or another config's) purge line; Kiln adds: while a print runs, skipped after `PRINT_START`'s prime line or another of these that ran in that print, unless `FORCE=1` (issue #73). Only there when a plugin or config defines it | 1.7 |
 | `SAVE_CONFIG` | Klipper's | PID and input shaper results go to `ad5x-tuning.cfg`, a probe `z_offset` becomes the saved print Z offset; the rest as Klipper | 1.5 |
 | `WEIGHT_TARE`, `LOAD_CELL_TARE` | | Zero the bed strain gauges | 1.0 |
@@ -1016,7 +1018,7 @@ stable plugin interface.
 | `PLAY_MIDI` | `FILE=` | A MIDI file from the config folder's `midi/` or the image's sounds | 1.4 |
 | `PLAY_SOUND`, `SOUND_STOP` | `EVENT=` startup\|start\|complete\|error\|cancelled\|paused\|refill | An event's sound / stop | 1.4 |
 | `SOUND_SETUP` | `[ENABLE=0\|1]` `[VOLUME=0-100]` `[<EVENT>=<file>\|0]` | Speaker settings | 1.4 |
-| `BED_SOAK_CALIBRATE` | `BED=` `[POINTS=5\|1]` `[NOZZLE=140]` `[INTERVAL=]` `[STABLE=0.005]` `[WINDOW=120]` `[MAX=1500]` `[FORCE=1]` | Measure the bed's settling after heating (`docs/print-start.md`) | 1.4 |
+| `BED_SOAK_CALIBRATE` | `BED=` `[POINTS=5\|1]` `[NOZZLE=140]` `[INTERVAL=]` `[STABLE=0.02]` `[WINDOW=240]` `[MAX=1500]` `[FORCE=1]` `[ESTIMATE=1]` | Measure the bed's settling after heating (`docs/print-start.md`); 1.31: `ESTIMATE=1` then runs `Z_OFFSET_ESTIMATE` on the settled bed and says the result, never sets it | 1.4 |
 | `BED_SOAK_ENABLE` | `[ENABLE=0\|1]` | The soak on/off for every print, saved | 1.4 |
 | `BED_SOAK_START`, `BED_SOAK_WAIT` | `BED=` `FROM=` `[SECONDS=]` `[MODE=time\|probe]` `[POINTS=]` | `PRINT_START`'s soak | 1.4 |
 | `SET_NOZZLE_SIZE` | `SIZE=` 0.2\|0.25\|0.4\|0.6\|0.8\|1.0 `[RESTART=0]` | Saved in `nozzle.cfg`, Klipper restarts | 1.4 |
@@ -1087,12 +1089,15 @@ these; check `'kiln_tools' in printer` first.
 | `KILN_REQUIRE_TOOL` | `T=<n>` (-1: none) `[WHAT=<name>]` | Stops with an error unless tool n is in use and every other tool parked (`T=-1`: all parked); asks the tool changer when it runs | 1.29 |
 | `M104`, `M109` | `S=` `[T=]` | kiln-tools.cfg: `KILN_TOOL_TEMP` (`M109`: `WAIT=1`); without T the tool in use | 1.29 |
 | `SET_HEATER_TEMPERATURE` | Klipper's | kiln-tools.cfg: a hotend through `KILN_TOOL_TEMP HEATER=`, every other heater as Klipper's | 1.29 |
+| `KILN_PRINT_TOOL` | `T=<n>` | Creator 5 (print.cfg): answers `PRINT_START`'s question for a file without `TOOL=` when several tools have filament: the held print goes on with that tool. Refused when no print waits | 1.31 |
+| `KILN_CHANGE_FILAMENT` | `[T=<n>]` | Creator 5 (setup.cfg): the guided filament change of one tool, by hand and step by step on the screen; without `T` it asks which | 1.31 |
+| `KILN_Z_OFFSET` | `[T=<n>] SET=<mm>`; `[T=<n>] ADJUST=<mm>`; `ALL=1 ADJUST=<mm>`; `SAVE=1`; none: shows them | Creator 5 (creator5_nozzle_floor.py): a tool's height over the bed, `ALL=1` every tool's. `ADJUST` comes on top of a live babystep: to keep a babystep use `SAVE=1`, not both | 1.31 |
 | `SET_PRESSURE_ADVANCE` | Klipper's, 1.29: `[T=<n>]` | With tools sharing one extruder motor: kept per tool (`T=`, `EXTRUDER=` a hotend, default the tool in use, else the active extruder's) and put on the motor at each pick-up | 1.29 |
 | `M900` | `K=` | kiln-tools.cfg: the tool in use's pressure advance | 1.29 |
 | `ACTIVATE_EXTRUDER` | Klipper's | Klipper's, then the shared motor gets that tool's pressure advance | 1.29 |
 | `TURN_OFF_HEATERS` | Klipper's | Empties `kiln_tools`' heat-up queue, then Klipper's | 1.29 |
 | `KILN_SET_MATERIAL`, `KILN_MATERIALS` | "A plugin that manages the filament" | Each tool's material (`[kiln_materials]`) | 1.29 |
-| `KILN_NOZZLE_WIPE` | `[PLAN=1]` 1.30: `[TRACE=1]` | With a wiper set up (`[kiln_nozzle_wipe]`): travel to it at its `travel_z`, the strokes, back up; refused unless X, Y and Z are homed, every point is in the axis limits and every path outside `keep_out` (its edges count as outside), and (with `kiln_tools`) a tool is in use. A pad (`KIND=pad`, 1.30): X and Y only, from the purge spot and back. `PLAN=1` lists the moves only, `TRACE=1` wipes a pad at 10 mm/s. No wiper: a console line, nothing moves | 1.29 |
+| `KILN_NOZZLE_WIPE` | `[PLAN=1]`; 1.30: `[TRACE=1]` | With a wiper set up (`[kiln_nozzle_wipe]`): travel to it at its `travel_z`, the strokes, back up; refused unless X, Y and Z are homed, every point is in the axis limits and every path outside `keep_out` (its edges count as outside), and (with `kiln_tools`) a tool is in use. A pad (`KIND=pad`, 1.30): X and Y only, from the purge spot and back. `PLAN=1` lists the moves only, `TRACE=1` wipes a pad at 10 mm/s. No wiper: a console line, nothing moves | 1.29 |
 | `KILN_NOZZLE_WIPER` | `[KIND=silicone\|brush\|bed_edge\|pad\|none]` (`pad`: 1.30) `[X=] [Y=] [Z=] [DIRECTION=x\|-x\|y\|-y] [LENGTH=] [STROKES=] [STEP=] [AUTO=0\|1]`; `HERE=START\|END\|TOUCH`; `FIND=START\|END` | The wiper's settings without the guided step; no parameters shows them. Checked against the axis limits, `keep_out` and `z_min` before they are saved. Nothing moves but `FIND=` (homes X and Y) | 1.29 |
 | `NOZZLE_WIPER_SETUP` | | The printer's macro: the setup wizard's wiper step on its own (`SETUP_WIZARD_STEP STEP=wiper`) | 1.29 |
 
@@ -1102,7 +1107,7 @@ these; check `'kiln_tools' in printer` first.
 |---|---|---|---|
 | `T0`-`T3` | | Load the slot the tool map names (macros in `ifs.cfg`); with more channels (`[ifs] channels`, 1.26), `T4`-`T15` up to `T<n-1>` are the module's commands and work the same: registered while the channel count covers them (none with one IFS), a name a macro or plugin already defines stays theirs | 1.0 |
 | `IFS_SWAP` | `CHANNEL=` `[TEMP=]` `[FLUSH=mm]` `[ROUNDS=]` `[PURGE=0\|1]` `[HOME=1]` | Change to a slot. To the loaded slot: nothing to do, unless `printer.ifs.loaded_source` is `adopted` (then loaded again, 1.9). Not homed: refused; `HOME=1` (1.9): an idle printer homes first (`printer.ifs.phase` `homing_printer`), never during a print or a pause | 1.0 |
-| `IFS_LOAD` | `SLOT=` `[TEMP=]` `[PURGE=0\|1]` `[HOME=1]` | Load a slot, unloading the loaded one first; `HOME=1` as `IFS_SWAP` (1.9) | 1.0 |
+| `IFS_LOAD` | `SLOT=` `[TEMP=]` `[PURGE=0\|1]` `[HOME=1]` | Load a slot, unloading the loaded one first. By hand in a running print: refused as `IFS_UNLOAD`, from v1.3.1 (paused: allowed). `HOME=1` as `IFS_SWAP` (1.9) | 1.0 |
 | `IFS_UNLOAD` | `[SLOT=]` `[TEMP=]` `[HOME=1]` | Cut and unload; the lane stays threaded. Refused while `printer.ifs.tube_blocked` (1.9). By hand in a running print: refused, pause first (the print file's own lines pass), from v1.3.1; a plugin's own cancel or end macro started by hand pauses or cancels the print before it calls this. `HOME=1` as `IFS_SWAP` (1.9) | 1.0 |
 | `IFS_EJECT` | `SLOT=` `[HOME=1]` | Pull a slot's filament out of the IFS (unloads the nozzle first when it is the loaded one, then refused by hand in a running print as `IFS_UNLOAD`; `HOME=1` as `IFS_SWAP`, 1.9) | 1.0 |
 | `IFS_PREFEED` | `CHANNEL=` (not the loaded one) | Feed a new spool up to the IFS, as stock does | 1.0 |
@@ -1132,7 +1137,7 @@ later definition replaces a whole template. Templates must not call
 | `cut_gcode` | `OLD`, `NEW`; 1.5: `AT_PRINT=1` when the swap primes at the print (go back to the print position, before_gcode's saved state, instead of the box) | The cut | 1.0 |
 | `unload_gcode` | `OLD`, `NEW`, `LENGTH`, `SPEED`, `RETRACT` (1 when the template retracts the extruder, 0 on IFS Klipper firmware where the module retracts it with the feeder) | The unload | 1.0 |
 | `purge_start_gcode` | `OLD`, `NEW`, `ROUND`, `ROUNDS` | Before each purge round | 1.0 |
-| `purge_gcode` | `OLD`, `NEW`, `ROUND`, `ROUNDS`, `FLUSH`, `FLUSH_SPEED` | Each purge round | 1.0 |
+| `purge_gcode` | `OLD`, `NEW`, `ROUND`, `ROUNDS`, `FLUSH`, `FLUSH_SPEED` | Each purge round. Unreleased: with `[ifs] purge_by_color` `FLUSH` can differ from round to round and be 0 (only pushed), and `purge_flow_<type>` sets `FLUSH_SPEED` by material | 1.0 |
 | `prime_gcode` | `OLD`, `NEW` | After a prime-only swap at the box (macros/ `ifs_templates.cfg`) | 1.0 |
 | `prime_at_print_gcode` | `OLD`, `NEW` | After a prime at the print position, instead of `prime_gcode` (macros/ `ifs_templates.cfg`) | 1.5 |
 | `after_gcode` | `OLD`, `NEW` | End of a swap: back to the print as stock, Z still up, the bed lowered, Y, then X, then Z (to the position `before_gcode` notes; a replaced `before_gcode` that doesn't note it gets one `RESTORE_GCODE_STATE MOVE=1`) | 1.0 |
@@ -1220,6 +1225,12 @@ names and parameters within a major version.
 - `IFS_LED` (`[ENABLE=0|1] [SLEEP=0|1]`, the IFS's status light on
   Klipper firmware): for the user and the touch screen, not for plugins
   yet (`docs/api.md`).
+- The tool change and nozzle measurement of printers with several heads
+  (docs/multihead/, the Creator 5): `SELECT_TOOL`, `UNSELECT_TOOL`,
+  `TOOLCHANGE_INFO`, `TOOL_ALIGN_MEASURE`, `TOOL_ALIGN_RESULTS`,
+  `TOOL_ALIGN_SAVE`, `TOOL_ALIGN_CLEAR`, and the objects `toolchanger` and
+  `kiln_multihead_offsets`: for the user, the slicer and the screen, not
+  for plugins yet.
 - `KILN_CUT_CALIBRATE` (`[SAVE=0|1] [MARGIN=] [VERBOSE=1]`, `SHOW=1`,
   `RESET=1`; the cut depth from the cutter sensor, issue #120,
   `docs/ad5x/ifs-troubleshooting.md` "Cut"): for the user, not for plugins
@@ -1264,6 +1275,7 @@ step.
 | `printer['gcode_macro PRINT_START']` | `mesh_every_print`, `adaptive_mesh`, `retract`; 1.4: `soak_per_degree`, `soak_max`, `soak_mode`, `soak_points`; 1.13: `standby_temp`, `brush_temp`, `z_speed`, `z_lift`, `box_z` (with macros/ `print_start.cfg`; "Print start helpers") | 1.1 |
 | `printer['gcode_macro _KILN_START_DONE']` | `mesh`, `line` (print time of the start's mesh / prime line, -1 not in this print; read only, "Print start helpers"); 1.19: `probe` (the last bed-edge probe); unreleased: `start` (when this print's start began) | 1.13 |
 | `printer['gcode_macro KILN_POWER_OFF_WHEN_COOL']` | `armed`, `phase`, `temp`, `timeout`, `waited`, `print_time` (read only, "Print") | 1.19 |
+| `printer['gcode_macro _KILN_IFS_PURGE']` | The owner's settings (`local.cfg`; read only for plugins) for the pauses of a purge round (ifs.cfg `purge_gcode`): `cool_time` (3; seconds of fan after the push and after the flush) and `heat_time` (3; fan off before the flush), 0-10 | unreleased |
 | `printer['gcode_macro _KILN_IFS_SWAP_WIPE']` | The owner's settings (`local.cfg`; read only for plugins) for the end of each purge round of an IFS swap (ifs.cfg `purge_gcode`): `swap_wipes` (2: stock's two strokes into the purge box and back out to Y220; 0-5), `material_swap_wipes` (`{}`; by the new slot's material type, e.g. `{'PETG': 4}`, keys and types either case), `swap_brush` (0; 1: `_NOZZLE_BRUSH` after the last round), `material_swap_brush` (`{}`, by type, e.g. `{'PETG': 1}`). The new slot's type is `printer.ifs_materials` `slots.<NEW>.type`, else the loaded slot's. Defaults: the moves of before 1.19. A `purge_gcode` replaced in `local.cfg` doesn't use them | 1.19 |
 | `printer['gcode_macro _KILN_PAUSE_PARK']` | The owner's settings (`local.cfg`; read only for plugins) for the pause park (Discord report #9, `PAUSE` and `RESUME`): `enable` (True; False: no park, `PAUSE`/`RESUME` as before 1.19), `retract` (1.0 mm; 0-10, only when the nozzle can extrude), `lift` (5.0 mm the bed lowers; the park is at least at Z5), `standby_temp` (0: keep the print temperature; else C after `standby_wait`, only when below the target), `standby_wait` (5 minutes; 0 never), `prime` (1.0 mm pushed out at the box on `RESUME` on top of the retract; the two together at most 20), `wipe` (True: `_NOZZLE_BRUSH` on `RESUME`, its `passes` and `material_passes`) | 1.19 |
 | `printer['gcode_macro _CHECK_Z_APPLY']` | `drift` (set to 0 only, "Print start helpers"), `apply_drift`, `max_rise`; 1.14: `auto_max` (read only) | 1.13 |

@@ -20,10 +20,10 @@
 # measurement) a rest value more than half trigger_delta over the one
 # before it (either way: off it) is measured again for up to SETTLE_TIME
 # (the bowl settles over a few seconds after a firm touch), then stops the
-# command: the sensor is still being pressed by the last touch. Against the one before, not the first:
-# the rest value drifts slowly (-211 Hz over one sideways cylinder
-# measurement started right after a print, the toolhead cooling), more
-# than half a light trigger over a long session.
+# command: the sensor is still being pressed by the last touch. Against the
+# one before, not the first: the rest value drifts slowly (-211 Hz over one
+# sideways cylinder measurement started right after a print, the toolhead
+# cooling), more than half a light trigger over a long session.
 #
 # Config options, in the section of the module that uses it:
 #   freqcount_mcu, freqcount_rate, ...: as creator5_eddy's counter

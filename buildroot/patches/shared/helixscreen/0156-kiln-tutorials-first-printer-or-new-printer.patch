@@ -15,7 +15,7 @@ tutorials": nothing, the Welcome Tour included; that is also the default of a
 printer set up before the question.
 
 The explanations never block: the E-stop and Cancel stay free, and no print,
-move or command waits for them. "Don't explain again" ends all of it; Settings
+move or command waits for them. "Turn off tutorials" ends all of it; Settings
 > Help & About has the switch and the whole list to read again.
 
 Upstream-Status: Inappropriate [Kiln-specific]
@@ -32,6 +32,7 @@ Upstream-Status: Inappropriate [Kiln-specific]
  include/ui_wizard_preferences.h                   |   4 +
  include/wizard_step.h                             |   3 +-
  src/application/application_startup.cpp           |   3 +
+ src/application/web_setup_settings.cpp            |   1 +
  src/printer/print_start_checks.cpp                |  15 +
  src/printer/printer_calibration_state.cpp         |  24 ++
  src/printer/printer_capabilities_state.cpp        |   2 +
@@ -42,20 +43,22 @@ Upstream-Status: Inappropriate [Kiln-specific]
  src/ui/print/ui_print_start_controller.cpp        |   2 +
  src/ui/settings/ui_settings_help.cpp              |   8 +
  src/ui/settings/ui_settings_system.cpp            |  14 +
- src/ui/tour/beginner_guide.cpp                    | 464 ++++++++++++++++++++++
+ src/ui/tour/beginner_guide.cpp                    | 465 ++++++++++++++++++++++
  src/ui/tour/first_run_tour.cpp                    |   7 +
  src/ui/wizard/ui_wizard_experience.cpp            |  63 +++
  src/ui/wizard/ui_wizard_preferences.cpp           |   5 +
  src/ui/wizard/wizard_step_registry.cpp            |   2 +
  tests/unit/test_android_platform.cpp              |  26 +-
- tests/unit/test_beginner_guide.cpp                | 134 +++++++
+ tests/unit/test_beginner_guide.cpp                | 153 +++++++
+ tests/unit/test_job_holds_machine.cpp             |   7 +
+ tests/unit/test_persisted_setting.cpp             |   4 +
  tests/unit/test_print_start_gates.cpp             |   5 +-
  tests/unit/test_wizard_appearance.cpp             |   2 +-
  tests/unit/test_wizard_step_logic.cpp             |  30 +-
  translations/en.yml                               |  55 +++
  translations/ru.yml                               |  55 +++
  ui_xml/app_layout.xml                             |   1 +
- ui_xml/components/guide_home_card.xml             |  21 +
+ ui_xml/components/guide_home_card.xml             |  27 ++
  ui_xml/components/guide_step_row.xml              |  39 ++
  ui_xml/components/guide_word_row.xml              |  16 +
  ui_xml/first_print_overlay.xml                    |  31 ++
@@ -63,7 +66,7 @@ Upstream-Status: Inappropriate [Kiln-specific]
  ui_xml/guide_words_overlay.xml                    |  12 +
  ui_xml/settings_help_overlay.xml                  |  10 +
  ui_xml/wizard_experience.xml                      |  83 ++++
- 43 files changed, 1428 insertions(+), 31 deletions(-)
+ 46 files changed, 1466 insertions(+), 31 deletions(-)
 
 diff --git a/include/beginner_guide.h b/include/beginner_guide.h
 new file mode 100644
@@ -518,6 +521,18 @@ index 239a9af..7c0e503 100644
  
      // Initialize CrashReporter (independent of telemetry)
      // Write mock crash file first if --mock-crash flag is set (requires --test)
+diff --git a/src/application/web_setup_settings.cpp b/src/application/web_setup_settings.cpp
+index 8a5f5ff..cf1ebec 100644
+--- a/src/application/web_setup_settings.cpp
++++ b/src/application/web_setup_settings.cpp
+@@ -396,6 +396,7 @@ const std::vector<ExcludedRow> kExcluded = {
+      "Dev build on an unattended printer"},
+     // Kiln OS's own rows (patches 0007, 0049, 0074, 0108, 0125): set on the screen only
+     {"row_printer_sounds", kKilnScreen},
++    {"row_guide_level", "Kiln OS: what the screen explains about itself (patch 0156)"},
+     {"row_log_level", "Kiln OS: the screen's log level follows Klipper's log mode (patch 0049)"},
+     {"row_ad5x_log_mode", kKilnScreen},
+     {"row_kiln_extended_memory", kKilnScreen},
 diff --git a/src/printer/print_start_checks.cpp b/src/printer/print_start_checks.cpp
 index 71d26ef..857d33e 100644
 --- a/src/printer/print_start_checks.cpp
@@ -789,10 +804,10 @@ index 3286b5e..051a6e9 100644
  
 diff --git a/src/ui/tour/beginner_guide.cpp b/src/ui/tour/beginner_guide.cpp
 new file mode 100644
-index 0000000..92eb61f
+index 0000000..0f96bb5
 --- /dev/null
 +++ b/src/ui/tour/beginner_guide.cpp
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,465 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "beginner_guide.h"
 +
@@ -811,6 +826,7 @@ index 0000000..92eb61f
 +#include "core/static_panel_registry.h"
 +#include "filament_sensor_manager.h"
 +#include "first_run_tour.h"
++#include "lock_manager.h"
 +#include "printer_discovery.h"
 +#include "printer_print_state.h"
 +#include "printer_state.h"
@@ -1120,8 +1136,8 @@ index 0000000..92eb61f
 +                                         ? 1
 +                                         : 0);
 +
-+    const bool covered = setup || !ModalStack::instance().empty() ||
-+                         tour::FirstRunTour::instance().is_running() ||
++    const bool covered = setup || LockManager::instance().is_locked() ||
++                         !ModalStack::instance().empty() || tour::FirstRunTour::instance().is_running() ||
 +                         KeyboardManager::instance().is_visible();
 +    if (tip_) {
 +        if (lv_tick_elaps(tip_since_) >= kReadMs) {
@@ -1454,10 +1470,10 @@ index f31c2ac..fe8f728 100644
  }
 diff --git a/tests/unit/test_beginner_guide.cpp b/tests/unit/test_beginner_guide.cpp
 new file mode 100644
-index 0000000..5e51f54
+index 0000000..0c94bce
 --- /dev/null
 +++ b/tests/unit/test_beginner_guide.cpp
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,153 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
 +#include "beginner_guide.h"
@@ -1465,9 +1481,11 @@ index 0000000..5e51f54
 +
 +#include "../lvgl_ui_test_fixture.h"
 +#include "config.h"
++#include "grid_layout.h"
 +#include "hv/json.hpp"
 +#include "printer_calibration_state.h"
 +#include "system_settings_manager.h"
++#include "theme_manager.h"
 +
 +#include <algorithm>
 +#include <set>
@@ -1551,6 +1569,23 @@ index 0000000..5e51f54
 +    CHECK_FALSE(card_shown(f));
 +}
 +
++TEST_CASE_METHOD(LVGLUITestFixture, "Tutorials: Home keeps its rows under the card at 800x480",
++                 "[guide][grid]") {
++    auto* card = static_cast<lv_obj_t*>(lv_xml_create(test_screen(), "guide_home_card", nullptr));
++    REQUIRE(card != nullptr);
++    lv_obj_set_hidden(card, false);
++    lv_obj_update_layout(card);
++    const int height = lv_obj_get_height(card);
++    CHECK(height >= 44); // a finger's
++    // A Home page's own padding (home_page_container.xml)
++    const int home = 480 - 2 * theme_manager_get_spacing("space_sm");
++    const auto rows = [](int content) {
++        return helix::GridLayout::get_dimensions(helix::UiBreakpoint::Medium, 700, content).rows;
++    };
++    REQUIRE(rows(home) == 8);
++    CHECK(rows(home - height) == 8);
++}
++
 +TEST_CASE_METHOD(LVGLUITestFixture, "Tutorials: \"No tutorials\" keeps the Welcome Tour away",
 +                 "[guide][tour]") {
 +    auto* config = helix::Config::get_instance();
@@ -1592,6 +1627,39 @@ index 0000000..5e51f54
 +    state.clear_data();
 +    CHECK_FALSE(state.setup_wizard_did("z_offset"));
 +}
+diff --git a/tests/unit/test_job_holds_machine.cpp b/tests/unit/test_job_holds_machine.cpp
+index a2cbab4..3d709b8 100644
+--- a/tests/unit/test_job_holds_machine.cpp
++++ b/tests/unit/test_job_holds_machine.cpp
+@@ -837,6 +837,13 @@ constexpr const char* kNoMachineControlFiles[] = {
+     "ui_xml/widget_catalog_overlay.xml",
+     "ui_xml/wifi_network_item.xml",
+     "ui_xml/wifi_password_modal.xml",
++    // Kiln OS: the tutorials open and close their own pages, pages with their own
++    // guards, or store an answer; none of them sends the printer a command
++    "ui_xml/components/guide_home_card.xml",
++    "ui_xml/components/guide_step_row.xml",
++    "ui_xml/first_print_overlay.xml",
++    "ui_xml/guide_tip_card.xml",
++    "ui_xml/wizard_experience.xml",
+     "ui_xml/wizard_appearance.xml",
+     "ui_xml/wizard_catalog_row.xml",
+     "ui_xml/wizard_connection.xml",
+diff --git a/tests/unit/test_persisted_setting.cpp b/tests/unit/test_persisted_setting.cpp
+index 736dd33..0667846 100644
+--- a/tests/unit/test_persisted_setting.cpp
++++ b/tests/unit/test_persisted_setting.cpp
+@@ -257,6 +257,10 @@ const std::vector<Row>& rows() {
+         {"settings_auto_update_mode", Mgr::System, false, "/update/auto_mode", false, 1, 0, 2,
+          "auto_update_mode", true, SETI(sys().set_auto_update_mode),
+          GET(sys().get_auto_update_mode), SUBJ(sys().subject_auto_update_mode)},
++        // Kiln OS: how much the tutorials explain (helix::guide::Level)
++        {"settings_guide_level", Mgr::System, false, "/guide_level", false, 0, 0, 2, "guide_level",
++         true, SETI(sys().set_guide_level), GET(sys().get_guide_level),
++         SUBJ(sys().subject_guide_level)},
+         // Kiln OS: Settings > Advanced settings, on when settings.json lacks it
+         {"settings_advanced", Mgr::System, false, "/advanced_settings", true, 1, 0, 1,
+          "advanced_settings", true, SETB(sys().set_advanced_settings),
 diff --git a/tests/unit/test_print_start_gates.cpp b/tests/unit/test_print_start_gates.cpp
 index 86ae80d..ec2dfc0 100644
 --- a/tests/unit/test_print_start_gates.cpp
@@ -1712,7 +1780,7 @@ index a5e0a80..0615219 100644
      REQUIRE(helix::wizard_display_number(StepId::Wifi, v) == 1);
      REQUIRE(helix::wizard_display_number(StepId::Connection, v) == 2);
 diff --git a/translations/en.yml b/translations/en.yml
-index 7ba3ad0..2fd9bf4 100644
+index 8e0d512..3bac77b 100644
 --- a/translations/en.yml
 +++ b/translations/en.yml
 @@ -7934,3 +7934,58 @@ translations:
@@ -1742,7 +1810,7 @@ index 7ba3ad0..2fd9bf4 100644
 +  "Your first print, step by step": "Your first print, step by step"
 +  "New to this printer? See what is different": "New to this printer? See what is different"
 +  "Tutorials are off. Turn them on again under Settings, Help & About.": "Tutorials are off. Turn them on again under Settings, Help & About."
-+  "Don't explain again": "Don't explain again"
++  "Turn off tutorials": "Turn off tutorials"
 +  "Your first print": "Your first print"
 +  "The printer measures itself. You do this once.": "The printer measures itself. You do this once."
 +  "PLA is the easiest to start with. Pick the material, then tap Load.": "PLA is the easiest to start with. Pick the material, then tap Load."
@@ -1775,7 +1843,7 @@ index 7ba3ad0..2fd9bf4 100644
 +  "Heats each nozzle in turn so you can wipe it": "Heats each nozzle in turn so you can wipe it"
 +  "Clean the nozzles": "Clean the nozzles"
 diff --git a/translations/ru.yml b/translations/ru.yml
-index 303a181..302c65c 100644
+index 00efea3..d5e1fd5 100644
 --- a/translations/ru.yml
 +++ b/translations/ru.yml
 @@ -7982,3 +7982,58 @@ translations:
@@ -1787,7 +1855,7 @@ index 303a181..302c65c 100644
 +  "This printer has several toolheads, counted from 0: T0 is the first. Each one holds its own filament. Your slicer uses the same names, so load the color where the print expects it.": "У этого принтера несколько печатающих головок, счёт идёт от 0: T0 — первая. В каждой свой филамент. Слайсер использует те же имена, поэтому загружайте цвет туда, где его ждёт печать."
 +  "The motor that moves the filament sits on the carriage, so it only pulls the filament out of the toolhead. Pull the rest out of the tube by hand.": "Мотор, который двигает филамент, стоит на каретке, поэтому он вытягивает филамент только из головки. Остаток вытяните из трубки рукой."
 +  "Several spools, one nozzle": "Несколько катушек, одно сопло"
-+  "For another color the printer pulls one filament back, feeds the next and flushes out what is left of the old color. Every change takes time and leaves some waste, so a print with few color changes is quicker.": "Чтобы сменить цвет, принтер убирает один филамент, подаёт следующий и вымывает остатки старого цвета. Каждая смена занимает время и оставляет отходы, поэтому печать с малым числом смен цвета быстрее."
++  "For another color the printer pulls one filament back, feeds the next and flushes out what is left of the old color. Every change takes time and leaves some waste, so a print with few color changes is quicker.": "Чтобы сменить цвет, принтер убирает один филамент, подаёт следующий и прочищает сопло от старого цвета. Каждая смена занимает время и оставляет отходы, поэтому печать с малым числом смен цвета быстрее."
 +  "Load heats the nozzle and pushes new filament in until plastic comes out. Unload pulls it back out. Pick the material first: each one needs its own temperature.": "Загрузка нагревает сопло и подаёт филамент, пока не пойдёт пластик. Выгрузка вытягивает его обратно. Сначала выберите материал: каждому нужна своя температура."
 +  "Toolheads and docks": "Головки и доки"
 +  "The carriage carries one toolhead at a time; the others wait in their docks. The printer changes them by itself. Don't pull a toolhead off the carriage by hand, and keep the docks clear.": "Каретка несёт одну головку, остальные ждут в доках. Принтер меняет их сам. Не снимайте головку с каретки рукой и не загораживайте доки."
@@ -1803,9 +1871,9 @@ index 303a181..302c65c 100644
 +  "Fast moves make the printer shake, which shows as faint waves next to corners. The printer measures how it shakes and moves so that the waves cancel out. It is loud for a few minutes: that is normal.": "При быстрых движениях принтер трясётся, и возле углов видны слабые волны. Принтер измеряет свои колебания и движется так, чтобы волны гасли. Несколько минут будет шумно: это нормально."
 +  "Melted plastic keeps flowing for a moment after the printer slows down, so corners bulge. Pressure advance slows the flow a little earlier. Each filament has its own best value.": "Расплавленный пластик ещё немного течёт, когда принтер замедляется, и углы вздуваются. Pressure Advance уменьшает подачу чуть раньше. У каждого филамента своё лучшее значение."
 +  "Your first print, step by step": "Ваша первая печать, шаг за шагом"
-+  "New to this printer? See what is different": "Впервые с этим принтером? Посмотрите, чем он отличается"
++  "New to this printer? See what is different": "Новый принтер? Посмотрите отличия"
 +  "Tutorials are off. Turn them on again under Settings, Help & About.": "Подсказки выключены. Включить их снова: Настройки, «Помощь и о программе»."
-+  "Don't explain again": "Больше не объяснять"
++  "Turn off tutorials": "Выключить подсказки"
 +  "Your first print": "Ваша первая печать"
 +  "The printer measures itself. You do this once.": "Принтер измеряет себя сам. Это делается один раз."
 +  "PLA is the easiest to start with. Pick the material, then tap Load.": "Начать проще всего с PLA. Выберите материал и нажмите «Загрузить»."
@@ -1823,7 +1891,7 @@ index 303a181..302c65c 100644
 +  "I know 3D printing, but not this printer": "Я знаю 3D-печать, но не этот принтер"
 +  "Explains only what is different about this printer.": "Объясняет только то, чем отличается этот принтер."
 +  "No tutorials": "Без подсказок"
-+  "No tour and no explanations.": "Без обзора и объяснений."
++  "No tour and no explanations.": "Без тура и объяснений."
 +  "Tutorials": "Подсказки"
 +  "Explain a page the first time it opens": "Объяснять страницу при первом открытии"
 +  "Off\nThis printer only\nEverything": "Выкл\nТолько этот принтер\nВсё"
@@ -1834,7 +1902,7 @@ index 303a181..302c65c 100644
 +  "Restart the screen?": "Перезапустить экран?"
 +  "The screen goes dark for a moment. The printer and a running print go on.": "Экран ненадолго погаснет. Принтер и текущая печать продолжат работу."
 +  "Cleaning the nozzles": "Очистка сопел"
-+  "Plastic stuck to a nozzle comes off only while it is hot. Clean the nozzles, here and on the Filament page, heats one after the other so you can wipe it. For a clog inside, use Cold Pull.": "Прилипший пластик снимается с сопла, только пока оно горячее. «Очистить сопла», здесь и на странице филамента, нагревает их по очереди, чтобы вы их протёрли. Если засор внутри, используйте «Холодная протяжка»."
++  "Plastic stuck to a nozzle comes off only while it is hot. Clean the nozzles, here and on the Filament page, heats one after the other so you can wipe it. For a clog inside, use Cold Pull.": "Прилипший пластик снимается с сопла, только пока оно горячее. «Очистить сопла», здесь и на странице филамента, нагревает их по очереди, чтобы вы их протёрли. Если засор внутри, воспользуйтесь функцией «Холодная протяжка»."
 +  "Heats each nozzle in turn so you can wipe it": "Нагревает сопла по очереди, чтобы их протереть"
 +  "Clean the nozzles": "Очистить сопла"
 diff --git a/ui_xml/app_layout.xml b/ui_xml/app_layout.xml
@@ -1851,27 +1919,33 @@ index 0db469d..292b0a9 100644
        <lv_obj name="panel_container" width="100%" flex_grow="1" style_bg_opa="0%" style_pad_all="0">
 diff --git a/ui_xml/components/guide_home_card.xml b/ui_xml/components/guide_home_card.xml
 new file mode 100644
-index 0000000..b901d01
+index 0000000..2c1562a
 --- /dev/null
 +++ b/ui_xml/components/guide_home_card.xml
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,27 @@
 +<?xml version="1.0"?>
 +<!-- Copyright (C) 2026 356C LLC -->
 +<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 +<component>
-+  <!-- Tutorials: above Home until the first print is done or the card is closed -->
++  <!-- Tutorials: above Home until the first print is done or the card is closed. At most
++       46 px high at 800x480: more, and Home drops from 8 grid rows to 6 (its content under
++       420 px) and leaves the printer's own layout. So it also gives way to the other
++       banners: with one of them above it Home would lose the rows as well. The buttons
++       take touches over the card's whole height. -->
 +  <view name="guide_home_card"
-+        extends="lv_obj" width="100%" height="content" flex_flow="row" style_pad_all="#space_xs"
-+        style_pad_left="#space_md" style_pad_gap="#space_sm" style_radius="0" style_bg_color="#elevated_bg"
-+        style_bg_opa="255" style_border_width="#border_width" style_border_side="bottom" style_border_color="#border"
++        extends="lv_obj" width="100%" height="content" flex_flow="row" style_pad_all="2" style_pad_left="#space_md"
++        style_pad_gap="#space_sm" style_radius="0" style_bg_color="#elevated_bg" style_bg_opa="255"
++        style_border_width="1" style_border_side="bottom" style_border_color="#border"
 +        style_flex_cross_place="center" scrollable="false" hidden="true">
-+    <bind_flag_if_eq subject="guide_card_shown" flag="hidden" ref_value="0"/>
++    <bind_flag_if cond="guide_card_shown eq 1 and bed_drying_state eq 0 and firmware_activity_shown eq 0"
++                  flag="hidden" invert="true"/>
 +    <icon src="help_circle" size="sm" variant="info"/>
 +    <text_body width="0" flex_grow="1" bind_text="guide_card_text" long_mode="dots"/>
-+    <ui_button name="guide_card_open" variant="primary" text="Show me">
++    <ui_button name="guide_card_open" height="#button_height_sm" ext_click_area="3" variant="primary" text="Show me">
 +      <event_cb trigger="clicked" callback="on_guide_card_open"/>
 +    </ui_button>
-+    <ui_button name="guide_card_close" click_focusable="false" variant="ghost" icon="xmark">
++    <ui_button name="guide_card_close"
++               height="#button_height_sm" ext_click_area="3" click_focusable="false" variant="ghost" icon="xmark">
 +      <event_cb trigger="clicked" callback="on_guide_card_close"/>
 +    </ui_button>
 +  </view>
@@ -1982,7 +2056,7 @@ index 0000000..650db10
 +</component>
 diff --git a/ui_xml/guide_tip_card.xml b/ui_xml/guide_tip_card.xml
 new file mode 100644
-index 0000000..9cb8892
+index 0000000..1363a77
 --- /dev/null
 +++ b/ui_xml/guide_tip_card.xml
 @@ -0,0 +1,31 @@
@@ -2008,7 +2082,7 @@ index 0000000..9cb8892
 +            style_border_width="0" style_flex_main_place="space_between" scrollable="false">
 +      <!-- A tap must not focus these: the focus would move on into the page as the
 +           card goes away, and scroll it -->
-+      <ui_button name="guide_tip_stop" click_focusable="false" variant="ghost" text="Don't explain again">
++      <ui_button name="guide_tip_stop" click_focusable="false" variant="ghost" text="Turn off tutorials">
 +        <event_cb trigger="clicked" callback="on_guide_tip_stop"/>
 +      </ui_button>
 +      <ui_button name="guide_tip_ok" click_focusable="false" variant="primary" text="Got it">

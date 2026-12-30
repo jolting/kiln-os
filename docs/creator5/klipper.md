@@ -44,7 +44,7 @@ our unit yet). No Flashforge, OpenCreator or other project's code is in these fi
 | [`klipper/creator5/extras/creator5_restart_check.py`](../../klipper/creator5/extras/creator5_restart_check.py) | Shuts Klipper down when a board answers that it is no longer configured: asks each board `get_config` every 2 s while ready. Klipper checks only at connect, and missed a main board NRST reset once ([mainboard-firmware.md](mainboard-firmware.md), "Stage A status") |
 | `tools/test_creator5_restart_check.py` | Its test (stand-in printer, reactor and boards) |
 | [`klipper/creator5/extras/creator5_temp_guard.py`](../../klipper/creator5/extras/creator5_temp_guard.py) | The host checks min_temp..max_temp for the heaters and sensors on the heater board, whose stock firmware doesn't, and shuts down after four readings in a row outside it; with `sensor_in_nozzle` (on here: the thermistor is part of the nozzle) a shutdown while a hotend has no reading says first that its nozzle is most likely out ([Heater, toolhead board firmware](#open-questions)) |
-| `tools/test_creator5_temp_guard.py` | Its test (stand-in printer, heaters, sensors and boards) |
+| `tools/test_creator5_temp_guard.py`, `tools/test_creator5_temp_guard_nozzle.py` | Its tests (stand-in printer, heaters, sensors and boards) |
 | [`klipper/creator5/extras/purge_box.py`](../../klipper/creator5/extras/purge_box.py) | The purge spot: a factory position plus an offset saved in `variables.cfg`, `TRASH_OFFSET` as on the AD5X ([Purge location](#purge-location)) |
 | `tools/test_purge_box.py` | Its test (stand-in printer, save_variables and toolhead) |
 | [`klipper/creator5/extras/kiln_travel.py`](../../klipper/creator5/extras/kiln_travel.py), [`klipper/creator5/extras/kiln_board_fan.py`](../../klipper/creator5/extras/kiln_board_fan.py) | The travel speed and the main board fan's speed, saved in `variables.cfg`: `SET_TRAVEL_SPEED`, `SET_BOARD_FAN` ([Settings](#settings)) |
@@ -1474,7 +1474,7 @@ mesh takes the first layer down there too. It never rises above the tool's heigh
 
 The live Z offset (`gcode_move.homing_origin`) holds the mounted tool's height, about 3 mm, plus
 whatever was adjusted. `printer.toolchanger.head_z_offset` is the height alone, so the
-adjustment is the live offset less it; the screen shows that part (shared patch 0158).
+adjustment is the live offset less it; the screen shows that part (shared patch 0159).
 
 `printer.creator5_nozzle_floor` has `offsets` (each tool's `[x, y, z]`) and `drops` (each Z);
 `z_offsets` stays, all 0, for the screen's paper-test page (patch 0132), which reads

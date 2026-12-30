@@ -19,7 +19,7 @@ install). Our AD5X steps are added by a HelixScreen patch:
 |---|------|--------|
 | 1 | Touch calibration (on a fresh install always: the seed has no valid calibration; skipped once one is saved) | HelixScreen |
 | 2 | Language (English or Russian, patch 0033) | HelixScreen |
-| 3 | **How much the screen explains** (first 3D printer, new to this printer, no tutorials; a tap answers and goes on) | HelixScreen (patch 0155) |
+| 3 | **How much the screen explains** (first 3D printer, new to this printer, no tutorials; a tap answers and goes on) | HelixScreen (patch 0156) |
 | 4 | Wi-Fi (optional) | HelixScreen |
 | 5 | Connection (auto, local Moonraker) | HelixScreen |
 | 6 | **Time zone** | HelixScreen (patch 0006) |
@@ -219,7 +219,7 @@ doesn't know; new keys may come):
 | `homing` | `G28` (any step) |
 | `heating` | a heat wait (mesh, estimate; PRINT_START's heating) |
 | `pid_nozzle`, `pid_bed` | `PID_CALIBRATE` |
-| `cleaning` | the nozzle scrub on the bed edge (mesh; PRINT_START) |
+| `cleaning` | the nozzle scrub on the bed edge (mesh; PRINT_START); Z offset: the nozzle cleaned before another test patch |
 | `probing` | `BED_MESH_CALIBRATE` (mesh); PRINT_START's Z check |
 | `shaper_x`, `shaper_y` | `SHAPER_CALIBRATE` |
 | `setting_materials` | filament: `IFS_SET_MATERIAL` |
@@ -408,6 +408,24 @@ The steps:
     print, which the step's `PRINT_START` is not, and it may be off or
     not loaded.
   - Later patches go 40 mm left, right, front and back of the centre.
+  - Before each of them the nozzle is cleaned: it stayed hot while the
+    user looked at the last patch, and what oozed (PETG above all)
+    spoiled the next one. `patch_clean_gcode` in `[ad5x_setup]` names the
+    G-code (multi-line; empty by default, so another printer prints the
+    next patch at once unless it sets one). The AD5X's (`_KILN_PATCH_*`,
+    ad5x.cfg, about 20 s): from Z10 into the purge box, 12 mm out,
+    `PURGE_FILAMENT`'s seconds of fan for the patch's material (PETG 7,
+    PLA 5), a 3 mm pull that drops the strand (2 mm given back), the wipe
+    and the brush, out in front of the box. Then the patch with its prime
+    line as before. `action` is `cleaning`, `state` stays `waiting_user`;
+    a Closer/Away tapped meanwhile is applied at the patch's first line.
+    It runs line by line: an abort stops it after the current line (the
+    longest is about 3 s). The patch guard isn't on yet; it takes its
+    baseline after the cleaning. With no filament at the toolhead sensor
+    nothing is purged, only wiped; with the nozzle heater off (or its
+    target below `min_extrude_temp`) the step fails before it moves. To
+    turn it off, in `local.cfg`: `patch_clean_gcode:` with nothing after
+    it, under `[ad5x_setup]`.
   - On accept: `SET_GCODE_OFFSET Z=<live offset>`, then `PRINT_END`.
     ad5x.cfg's wrapper saves `zoffset` into variables.cfg, minus any
     applied drift ("Z offset saved: <z> mm" in the console). The step's

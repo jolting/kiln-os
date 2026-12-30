@@ -15,7 +15,7 @@ Settings > Printing gets, on a printer with "kiln_board_fan psu":
 As Board Fan Speed and Test Board Fan (patch 0142), in the same files.
 
 The strings are in en.yml and ru.yml
-(shared/0150-creator5-power-supply-fan-strings.patch).
+(shared/0151-creator5-power-supply-fan-strings.patch).
 
 Upstream-Status: Inappropriate [Kiln-specific]
 ---
@@ -31,7 +31,7 @@ Upstream-Status: Inappropriate [Kiln-specific]
  9 files changed, 97 insertions(+), 2 deletions(-)
 
 diff --git a/include/kiln_machine_settings.h b/include/kiln_machine_settings.h
-index b9403ef5fc..cf6974129c 100644
+index b9403ef..cf69741 100644
 --- a/include/kiln_machine_settings.h
 +++ b/include/kiln_machine_settings.h
 @@ -25,11 +25,12 @@ namespace kiln_machine {
@@ -75,7 +75,7 @@ index b9403ef5fc..cf6974129c 100644
  } // namespace kiln_machine
  
 diff --git a/include/ui_settings_kiln_machine.h b/include/ui_settings_kiln_machine.h
-index c15a294c7c..5f0889c710 100644
+index c15a294..5f0889c 100644
 --- a/include/ui_settings_kiln_machine.h
 +++ b/include/ui_settings_kiln_machine.h
 @@ -35,6 +35,7 @@ void apply_kiln_machine_status(const kiln_machine::Status& s);
@@ -87,7 +87,7 @@ index c15a294c7c..5f0889c710 100644
  } // namespace settings
  } // namespace helix
 diff --git a/include/ui_settings_printing.h b/include/ui_settings_printing.h
-index 838eb25c2e..929980708c 100644
+index 838eb25..9299807 100644
 --- a/include/ui_settings_printing.h
 +++ b/include/ui_settings_printing.h
 @@ -68,6 +68,8 @@ class PrintingSettingsOverlay : public OverlayBase {
@@ -100,10 +100,10 @@ index 838eb25c2e..929980708c 100644
    private:
      /// Kiln OS: the travel speed and board fan modules' status into the rows
 diff --git a/src/application/web_setup_settings.cpp b/src/application/web_setup_settings.cpp
-index ff12487f8e..0b981e861e 100644
+index fe42603..3addfa0 100644
 --- a/src/application/web_setup_settings.cpp
 +++ b/src/application/web_setup_settings.cpp
-@@ -406,6 +406,7 @@ const std::vector<ExcludedRow> kExcluded = {
+@@ -407,6 +407,7 @@ const std::vector<ExcludedRow> kExcluded = {
      // Kiln OS's Creator 5 travel speed and board fan (patch 0142): Klipper commands
      {"row_kiln_travel_speed", kKilnScreen},
      {"row_kiln_board_fan", kKilnScreen},
@@ -112,7 +112,7 @@ index ff12487f8e..0b981e861e 100644
  
  const std::vector<HubPage> kHubPages = {
 diff --git a/src/printer/kiln_machine_settings.cpp b/src/printer/kiln_machine_settings.cpp
-index 38f97e5d5c..8c05efb718 100644
+index 38f97e5..8c05efb 100644
 --- a/src/printer/kiln_machine_settings.cpp
 +++ b/src/printer/kiln_machine_settings.cpp
 @@ -63,6 +63,12 @@ Status parse_status(const nlohmann::json& status) {
@@ -144,7 +144,7 @@ index 38f97e5d5c..8c05efb718 100644
  
  } // namespace helix
 diff --git a/src/ui/settings/ui_settings_kiln_machine.cpp b/src/ui/settings/ui_settings_kiln_machine.cpp
-index 5a45a464fc..e62682c1c5 100644
+index cf9e4c6..60b5937 100644
 --- a/src/ui/settings/ui_settings_kiln_machine.cpp
 +++ b/src/ui/settings/ui_settings_kiln_machine.cpp
 @@ -20,11 +20,16 @@ helix::Subject s_travel_options{};
@@ -175,7 +175,7 @@ index 5a45a464fc..e62682c1c5 100644
  }
  
  void refresh_kiln_machine_rows() {
-@@ -50,6 +59,8 @@ void refresh_kiln_machine_rows() {
+@@ -54,6 +63,8 @@ void refresh_kiln_machine_rows() {
                         kiln_machine::available(hw, kiln_machine::kTravelObject) ? 1 : 0);
      lv_subject_set_int(&s_show_fan,
                         kiln_machine::available(hw, kiln_machine::kBoardFanObject) ? 1 : 0);
@@ -184,7 +184,7 @@ index 5a45a464fc..e62682c1c5 100644
  }
  
  void apply_kiln_machine_status(const kiln_machine::Status& s) {
-@@ -67,6 +78,13 @@ void apply_kiln_machine_status(const kiln_machine::Status& s) {
+@@ -71,6 +82,13 @@ void apply_kiln_machine_status(const kiln_machine::Status& s) {
          lv_subject_set_int(&s_fan_selected,
                             kiln_machine::nearest_index(s_fan_choices, s.fan_speed));
      }
@@ -198,7 +198,7 @@ index 5a45a464fc..e62682c1c5 100644
  }
  
  std::string kiln_travel_command_for(int index) {
-@@ -83,5 +101,12 @@ std::string kiln_board_fan_command_for(int index) {
+@@ -87,5 +105,12 @@ std::string kiln_board_fan_command_for(int index) {
      return kiln_machine::fan_command(s_fan_choices[index]);
  }
  
@@ -212,7 +212,7 @@ index 5a45a464fc..e62682c1c5 100644
  } // namespace settings
  } // namespace helix
 diff --git a/src/ui/settings/ui_settings_printing.cpp b/src/ui/settings/ui_settings_printing.cpp
-index 81ecde1767..a454e4b88b 100644
+index 81ecde1..a454e4b 100644
 --- a/src/ui/settings/ui_settings_printing.cpp
 +++ b/src/ui/settings/ui_settings_printing.cpp
 @@ -177,6 +177,12 @@ void PrintingSettingsOverlay::register_callbacks() {
@@ -258,7 +258,7 @@ index 81ecde1767..a454e4b88b 100644
 +
  } // namespace helix::settings
 diff --git a/tests/unit/test_kiln_machine_settings.cpp b/tests/unit/test_kiln_machine_settings.cpp
-index 616e35a66a..3116d1c249 100644
+index 616e35a..3116d1c 100644
 --- a/tests/unit/test_kiln_machine_settings.cpp
 +++ b/tests/unit/test_kiln_machine_settings.cpp
 @@ -66,3 +66,15 @@ TEST_CASE("kiln_machine commands", "[kiln_machine]") {
@@ -278,7 +278,7 @@ index 616e35a66a..3116d1c249 100644
 +    CHECK(psu_fan_test_command(kFanTestSeconds) == "SET_PSU_FAN TEST=10");
 +}
 diff --git a/ui_xml/settings_printing_overlay.xml b/ui_xml/settings_printing_overlay.xml
-index 590b014d88..a4cec9656c 100644
+index 590b014..a4cec96 100644
 --- a/ui_xml/settings_printing_overlay.xml
 +++ b/ui_xml/settings_printing_overlay.xml
 @@ -56,6 +56,19 @@

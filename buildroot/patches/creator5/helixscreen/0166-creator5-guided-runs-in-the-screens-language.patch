@@ -21,10 +21,10 @@ Upstream-Status: Inappropriate [Kiln-specific]
  include/kiln_run_text.h                    |  45 +++
  include/ui_kiln_run_overlay.h              |   5 +-
  src/application/gcode_response_routing.cpp |   3 +-
- src/ui/calibration/kiln_run_text.cpp       | 471 +++++++++++++++++++++++++++++
+ src/ui/calibration/kiln_run_text.cpp       | 475 +++++++++++++++++++++++++++++
  src/ui/calibration/ui_kiln_run_overlay.cpp |  15 +-
  tests/unit/test_kiln_run_text.cpp          |  77 +++++
- 6 files changed, 607 insertions(+), 9 deletions(-)
+ 6 files changed, 611 insertions(+), 9 deletions(-)
 
 diff --git a/include/kiln_run_text.h b/include/kiln_run_text.h
 new file mode 100644
@@ -116,10 +116,10 @@ index 83303a8..6546e26 100644
          helix::request_display_wake();
 diff --git a/src/ui/calibration/kiln_run_text.cpp b/src/ui/calibration/kiln_run_text.cpp
 new file mode 100644
-index 0000000..90ed39e
+index 0000000..4f62e04
 --- /dev/null
 +++ b/src/ui/calibration/kiln_run_text.cpp
-@@ -0,0 +1,473 @@
+@@ -0,0 +1,475 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "kiln_run_text.h"
 +
@@ -251,6 +251,8 @@ index 0000000..90ed39e
 +            "and measures again: keep your hands out."),
 +    TR_NOOP("Waiting for the nozzles to cool below {}: {}"),
 +    TR_NOOP("T{}'s nozzle is hot. Leave it in its dock until it is below {}: {}"),
++    TR_NOOP("Careful: the nozzle of {} is still hot. Don't touch it."),
++    TR_NOOP("Careful: the nozzles of {} are still hot. Don't touch them."),
 +    TR_NOOP("nozzle heights T0 {}, T1 {}, T2 {}, T3 {}"),
 +    TR_NOOP("nozzle heights T0 {}, T1 {}, T2 {}, T3 {}, X/Y saved"),
 +    TR_NOOP("T0 {}, T1 {}, T2 {}, T3 {}"),

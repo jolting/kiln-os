@@ -646,7 +646,9 @@ class Creator5Carriage:
         n = self._which_tool(params.get('T'))
         self._docked()
         self._mark(n, 'now')
-        s.run_gcode("KILN_TOOL_TEMP T=%d S=0" % (n,))
+        # Every tool's heater: the hand reaches in beside the others too
+        for t in range(TOOLS):
+            s.run_gcode("KILN_TOOL_TEMP T=%d S=0" % (t,))
         s.run_gcode("M84")
         mats = self.printer.lookup_object('kiln_materials', None)
         old = self._clean_at(n)
@@ -756,14 +758,29 @@ class Creator5Carriage:
                 " motors are off: push the carriage aside first if it is in"
                 " the way. In the dock the tube bends too sharply for new"
                 " filament.")
+        hot = self._hot_beside(n)
         while True:
-            s.ask(title, [text], [("T%d is in my hand" % (n,), "ok",
+            s.ask(title, hot + [text], [("T%d is in my hand" % (n,), "ok",
                                    "primary")])
             if self._tool_state(n) == "away":
                 return
             title = "T%d is still in its dock" % (n,)
             text = ("The switch in the dock says so. Pull T%d straight toward"
                     " you." % (n,))
+
+    def _hot_beside(self, n):
+        """A warning when other tools' nozzles are still hot: they are off,
+        but cooling them all first would take minutes"""
+        now = self.printer.get_reactor().monotonic()
+        hot = ["T%d" % (t,) for t, name in enumerate(self._hotends())
+               if t != n and self.printer.lookup_object(name).get_status(
+                   now)['temperature'] > COLD]
+        if not hot:
+            return []
+        return ["Careful: the nozzle of %s is still hot. Don't touch it."
+                % (hot[0],) if len(hot) == 1 else
+                "Careful: the nozzles of %s are still hot. Don't touch them."
+                % (", ".join(hot),)]
 
     def _old_out(self, n):
         """The old filament cut and pulled out; goes on by itself when its
@@ -805,7 +822,11 @@ class Creator5Carriage:
         kind = self.setup.ask("What goes into T%d now?" % (n,), [
             "It sets the temperature for loading. Another kind, or the color,"
             " can be set on the Filament page later."],
-            [(k, k) + (("primary",) if k == now else ()) for k in kinds])
+            # A stored type can have a + (PLA+), which an answer can't
+            [(k, "same" if k == now else k)
+             + (("primary",) if k == now else ()) for k in kinds])
+        if kind == "same":
+            kind = now
         # A new spool: nothing known of the old one's color and maker
         self.setup.run_gcode(
             "KILN_SET_MATERIAL T=%d TYPE=%s COLOR= TEMP= SPOOL_ID= VENDOR="
@@ -923,7 +944,8 @@ class Creator5Carriage:
             return s.ask("Wipe T%d's nozzle now" % (n,), [
                 "The nozzle is HOT (%.0f C). Wipe the tip and its sides with"
                 " the folded paper towel or cloth, or a brass brush, until the"
-                " metal shows clean all around. Keep your fingers off it." % (temp,)],
+                " metal shows clean all around. Keep your fingers off it."
+                % (temp,)],
                 [("T%d is clean, heater off" % (n,), "ok", "primary")],
                 until=back)
         finally:
@@ -933,9 +955,9 @@ class Creator5Carriage:
     def _put_back(self, n, how=None):
         s = self.setup
         while s.ask("Put T%d back" % (n,), [
-                how or "Its heater is off, but the nozzle is still hot. Push T%d"
-                " straight back onto its dock until it sits flush. This page"
-                " goes on when the dock feels it." % (n,)],
+                how or "Its heater is off, but the nozzle is still hot. Push"
+                " T%d straight back onto its dock until it sits flush. This"
+                " page goes on when the dock feels it." % (n,)],
                 [("T%d is in its dock" % (n,), "ok", "primary")],
                 until=self._back_in_dock(n)) \
                 and self._tool_state(n) != "docked":
