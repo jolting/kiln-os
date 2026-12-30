@@ -49,7 +49,7 @@ addable = true
 
 ["tool.multi"]
 meaning = "more than one tool"
-params = { count = "int", kind = ["docked_head", "full_tool", "nozzle_swap", "fixed_nozzle", "idex_carriage"], idle_heating = "bool", max_heating = "int", part_fan = ["shared", "per_carriage", "per_head"], xy_alignment = ["alignment_bowl", "camera"], nozzle_height = ["alignment_bowl", "nozzle_switch"], hotend_power_switch = "bool" }
+params = { count = "int", kind = ["docked_head", "full_tool", "nozzle_swap", "fixed_nozzle", "idex_carriage"], idle_heating = "bool", max_heating = "int", part_fan = ["shared", "per_carriage", "per_head"], xy_alignment = ["alignment_bowl", "camera", "head_coil"], nozzle_height = ["alignment_bowl", "nozzle_switch", "head_coil"], hotend_power_switch = "bool" }
 # idle_heating: a tool not in use may heat where it waits (a dock that
 # stops the ooze); max_heating: hotends that may heat up at once, for the
 # supply's current (0 or missing: no limit). Klipper's kiln_tools reads

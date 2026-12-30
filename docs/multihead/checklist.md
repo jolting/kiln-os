@@ -13,8 +13,8 @@ screen can ask for it. The *what* is the same for all: kiln-sim runs one set of 
 | | In the description | Creator 5 | Sovol M1D | Snapmaker U1 |
 |---|---|---|---|---|
 | Heads | `count`, `kind` | 4 `docked_head` | 7 `nozzle_swap`, T0 fixed | 4 `docked_head` |
-| Nozzles' X/Y | `xy_alignment` | `alignment_bowl` | `camera` | not written down yet |
-| Nozzles' height | `nozzle_height` | `alignment_bowl` | `nozzle_switch` | not written down yet |
+| Nozzles' X/Y | `xy_alignment` | `alignment_bowl` | `camera` | `head_coil` |
+| Nozzles' height | `nozzle_height` | `alignment_bowl` | `nozzle_switch` | `head_coil` |
 | Z homes with | - | a pin on the carriage | T0's eddy probe | T0 |
 | Part fans | `part_fan` | `shared` | `per_carriage` | not written down yet |
 | Cuts the hotends' supply | `hotend_power_switch` | yes | none known | not written down yet |
@@ -26,6 +26,9 @@ screen can ask for it. The *what* is the same for all: kiln-sim runs one set of 
   aren't in its published source.
 - **`nozzle_switch`**: each nozzle presses one fixed switch, T0 first, the difference to T0's is its
   height ([kiln_nozzle_switch](../../klipper/common/extras/kiln_nozzle_switch.py)).
+- **`head_coil`**: each head has a coil of its own, whose frequency says how near metal is, and
+  measures its own X, Y and Z with it (Snapmaker's `XYZ_OFFSET_CALIBRATE`). Kiln has nothing for
+  this yet.
 
 A small test print can check X/Y on any of them; the Creator 5 has one (`KILN_ALIGN_CYLINDERS`).
 
