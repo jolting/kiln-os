@@ -5,119 +5,205 @@ Subject: [PATCH] settings: Return to Snapmaker firmware on the U1
 
 The Snapmaker U1 has no recovery OS that puts the vendor firmware back: it
 is still in the other slot, and machine.kiln_os.return_stock starts that
-one. The row and its confirmation say so. Strings in en and ru.
+one. The row and its confirmation say so.
+
+One program serves every printer, so the U1 has a row of its own beside
+Return to Flashforge firmware: kiln_return_stock_available is 2 on a U1
+(helix::kiln::device_id()) and 1 elsewhere, and each row shows at its own
+value. Strings in en and ru: shared/0171.
+
+[Hunter Laux: a choice at run time in place of the changed texts]
 
 Upstream: not applicable (Kiln OS specific)
 
 ---
+ include/ui_settings_kiln_recovery.h           |  5 +++++
+ src/ui/ui_settings_kiln_recovery.cpp          | 16 +++++++++++++++-
+ tests/unit/double_bind_widgets.inc            |  3 ++-
+ tests/unit/test_settings_advanced.cpp         |  3 ++-
+ tests/unit/test_settings_kiln_recovery.cpp    | 10 ++++++++++
+ tests/unit/test_settings_system_callbacks.cpp | 11 +++++++++++
+ ui_xml/settings_system_overlay.xml            | 11 ++++++++++-
+ 7 files changed, 55 insertions(+), 4 deletions(-)
 
+diff --git a/include/ui_settings_kiln_recovery.h b/include/ui_settings_kiln_recovery.h
+index d8d3f00b..94ec28c7 100644
+--- a/include/ui_settings_kiln_recovery.h
++++ b/include/ui_settings_kiln_recovery.h
+@@ -101,6 +101,11 @@ void confirm_and_request();
+ /// request_return_stock, with a toast for the outcome.
+ void confirm_and_request_return_stock();
+ 
++/// The Snapmaker U1's own firmware is still in its other slot, and return_stock
++/// starts that one; the Flashforge printers' comes back through the recovery OS.
++/// `kiln_return_stock_available` is 2 then (row_kiln_return_snapmaker), else 1
++bool stock_in_other_slot();
++
+ /// The rows' subjects: `kiln_boot_recovery_available` and
+ /// `kiln_return_stock_available` (1 shows the row).
+ class RecoveryRow {
 diff --git a/src/ui/ui_settings_kiln_recovery.cpp b/src/ui/ui_settings_kiln_recovery.cpp
-index 88cf35cd9f..9f49ad0e64 100644
+index 88cf35cd..8d353a73 100644
 --- a/src/ui/ui_settings_kiln_recovery.cpp
 +++ b/src/ui/ui_settings_kiln_recovery.cpp
-@@ -160,10 +160,10 @@ void confirm_and_request() {
+@@ -10,6 +10,7 @@
+ #include "app_globals.h"
+ #include "i_moonraker_client.h"
+ #include "json_utils.h"
++#include "kiln_device.h"
+ #include "lvgl/src/others/translation/lv_translation.h"
+ #include "moonraker_error.h"
+ #include "core/static_panel_registry.h"
+@@ -159,7 +160,19 @@ void confirm_and_request() {
+                  &request, lv_tr("Can't boot into recovery: {}"));
  }
  
++bool stock_in_other_slot() {
++    return kiln::device_id() == "snapmakeru1";
++}
++
  void confirm_and_request_return_stock() {
--    confirm_then(row().return_stock(), lv_tr("Return to Flashforge firmware?"),
--                 lv_tr("The printer restarts into the recovery OS. There, check what it found and "
--                       "tap Return to Flashforge to start. Nothing is changed before that tap."),
--                 &request_return_stock, lv_tr("Can't return to Flashforge firmware: {}"));
-+    confirm_then(row().return_stock(), lv_tr("Return to Snapmaker firmware?"),
-+                 lv_tr("The printer restarts with the Snapmaker firmware in its other slot. Your "
-+                       "print files stay. To come back, install Kiln OS again with Local Update."),
-+                 &request_return_stock, lv_tr("Can't return to Snapmaker firmware: {}"));
++    if (stock_in_other_slot()) {
++        confirm_then(
++            row().return_stock(), lv_tr("Return to Snapmaker firmware?"),
++            lv_tr("The printer restarts with the Snapmaker firmware in its other slot. Your "
++                  "print files stay. To come back, install Kiln OS again with Local Update."),
++            &request_return_stock, lv_tr("Can't return to Snapmaker firmware: {}"));
++        return;
++    }
+     confirm_then(row().return_stock(), lv_tr("Return to Flashforge firmware?"),
+                  lv_tr("The printer restarts into the recovery OS. There, check what it found and "
+                        "tap Return to Flashforge to start. Nothing is changed before that tap."),
+@@ -189,7 +202,8 @@ void RecoveryRow::publish() {
+         return;
+     }
+     lv_subject_set_int(&available_, boot_recovery_ ? 1 : 0);
+-    lv_subject_set_int(&return_stock_available_, return_stock_ ? 1 : 0);
++    lv_subject_set_int(&return_stock_available_,
++                       !return_stock_ ? 0 : stock_in_other_slot() ? 2 : 1);
  }
  
- RecoveryRow::~RecoveryRow() {
-diff --git a/translations/en.yml b/translations/en.yml
-index d49d3c36e7..6abc26fa35 100644
---- a/translations/en.yml
-+++ b/translations/en.yml
-@@ -7512,7 +7512,7 @@ translations:
-   'Calibration stopped. Heaters off, nothing saved.': 'Calibration stopped. Heaters off, nothing saved.'
-   'Can''t boot into recovery: {}': 'Can''t boot into recovery: {}'
-   'Can''t calibrate now': 'Can''t calibrate now'
--  'Can''t return to Flashforge firmware: {}': 'Can''t return to Flashforge firmware: {}'
-+  'Can''t return to Snapmaker firmware: {}': 'Can''t return to Snapmaker firmware: {}'
-   'Change the nozzle size to {}?': 'Change the nozzle size to {}?'
-   'Changing filament': 'Changing filament'
-   'Changing the nozzle size... Klipper will restart.': 'Changing the nozzle size... Klipper will restart.'
-@@ -7622,12 +7622,12 @@ translations:
-   'Purge box': 'Purge box'
-   'Remove {}?': 'Remove {}?'
-   'Restart into the recovery OS (install an update from a USB stick or the web page on port 8080)': 'Restart into the recovery OS (install an update from a USB stick or the web page on port 8080)'
--  'Restart into the recovery OS to put Flashforge''s own firmware back': 'Restart into the recovery OS to put Flashforge''s own firmware back'
-+  'Restart with the Snapmaker firmware in the other slot': 'Restart with the Snapmaker firmware in the other slot'
-   'Restarting into the recovery OS...': 'Restarting into the recovery OS...'
-   'Retracting filament': 'Retracting filament'
-   'Retracting {}': 'Retracting {}'
--  'Return to Flashforge firmware': 'Return to Flashforge firmware'
--  'Return to Flashforge firmware?': 'Return to Flashforge firmware?'
-+  'Return to Snapmaker firmware': 'Return to Snapmaker firmware'
-+  'Return to Snapmaker firmware?': 'Return to Snapmaker firmware?'
-   'Run Again': 'Run Again'
-   'Run Setup Wizard': 'Run Setup Wizard'
-   'Run the hotend PID tune and the first-layer Z offset test now? (The bed doesn''t need retuning.)': 'Run the hotend PID tune and the first-layer Z offset test now? (The bed doesn''t need retuning.)'
-@@ -7671,7 +7671,7 @@ translations:
-   'The nozzle fitted to the printer. Line widths, purge lengths and the first-layer test use it. Change it later in Settings.': 'The nozzle fitted to the printer. Line widths, purge lengths and the first-layer test use it. Change it later in Settings.'
-   'The nozzle size can''t change during a print': 'The nozzle size can''t change during a print'
-   'The printer restarts into the recovery OS, where it can''t print. To come back, tap Boot main OS on its screen.': 'The printer restarts into the recovery OS, where it can''t print. To come back, tap Boot main OS on its screen.'
--  'The printer restarts into the recovery OS. There, check what it found and tap Return to Flashforge to start. Nothing is changed before that tap.': 'The printer restarts into the recovery OS. There, check what it found and tap Return to Flashforge to start. Nothing is changed before that tap.'
-+  'The printer restarts with the Snapmaker firmware in its other slot. Your print files stay. To come back, install Kiln OS again with Local Update.': 'The printer restarts with the Snapmaker firmware in its other slot. Your print files stay. To come back, install Kiln OS again with Local Update.'
-   'The results of the tuning so far. Check them, then Save.': 'The results of the tuning so far. Check them, then Save.'
-   'The results so far, before Save': 'The results so far, before Save'
-   'The temperature to measure, from a cold bed': 'The temperature to measure, from a cold bed'
-diff --git a/translations/ru.yml b/translations/ru.yml
-index fd81a7e78e..e6220e3736 100644
---- a/translations/ru.yml
-+++ b/translations/ru.yml
-@@ -2946,12 +2946,12 @@ translations:
-   'Purge box': 'Лоток для отходов'
-   'Remove {}?': 'Удалить {}?'
-   'Restart into the recovery OS (install an update from a USB stick or the web page on port 8080)': 'Перезапуск в систему восстановления (установка обновления с USB-флешки или через веб-страницу на порту 8080)'
--  'Restart into the recovery OS to put Flashforge''s own firmware back': 'Перезапуск в систему восстановления, чтобы вернуть стоковую прошивку Flashforge'
-+  'Restart with the Snapmaker firmware in the other slot': 'Перезапуск с прошивкой Snapmaker из второго слота'
-   'Restarting into the recovery OS...': 'Перезапуск в систему восстановления...'
-   'Retracting filament': 'Втягивание филамента'
-   'Retracting {}': 'Втягивание: {}'
--  'Return to Flashforge firmware': 'Вернуть прошивку Flashforge'
--  'Return to Flashforge firmware?': 'Вернуть прошивку Flashforge?'
-+  'Return to Snapmaker firmware': 'Вернуть прошивку Snapmaker'
-+  'Return to Snapmaker firmware?': 'Вернуть прошивку Snapmaker?'
-   IFS driver failure: Неисправность драйвера IFS
-   IFS updates without polling: 'Обновления IFS без опроса'
-   'IFS: loading': "IFS: загрузка"
-@@ -5057,7 +5057,7 @@ translations:
-   'The nozzle fitted to the printer. Line widths, purge lengths and the first-layer test use it. Change it later in Settings.': 'Сопло, установленное на принтере. От него зависят ширина линий, длина прочистки и тест первого слоя. Изменить его можно позже в настройках.'
-   'The nozzle size can''t change during a print': 'Размер сопла нельзя изменить во время печати'
-   'The printer restarts into the recovery OS, where it can''t print. To come back, tap Boot main OS on its screen.': 'Принтер перезапустится в систему восстановления, где печать недоступна. Чтобы вернуться, нажмите на её экране «Запустить ОС».'
--  'The printer restarts into the recovery OS. There, check what it found and tap Return to Flashforge to start. Nothing is changed before that tap.': 'Принтер перезапустится в систему восстановления. Там проверьте, что она нашла, и нажмите «Вернуть Flashforge», чтобы начать. До этого нажатия ничего не меняется.'
-+  'The printer restarts with the Snapmaker firmware in its other slot. Your print files stay. To come back, install Kiln OS again with Local Update.': 'Принтер перезапустится с прошивкой Snapmaker из второго слота. Файлы печати сохранятся. Чтобы вернуться, снова установите Kiln OS через Local Update.'
-   'The results of the tuning so far. Check them, then Save.': 'Результаты настройки на данный момент. Проверьте их, затем сохраните.'
-   'The results so far, before Save': 'Результаты на данный момент, до сохранения'
-   'The temperature to measure, from a cold bed': 'Температура для измерения, начиная с холодного стола'
-@@ -7930,7 +7930,7 @@ translations:
-   'Calibration stopped. Heaters off, nothing saved.': 'Калибровка остановлена. Нагреватели выключены, ничего не сохранено.'
-   'Can''t boot into recovery: {}': 'Не удалось загрузиться в систему восстановления: {}'
-   'Can''t calibrate now': 'Сейчас калибровка невозможна'
--  'Can''t return to Flashforge firmware: {}': 'Не удалось вернуть прошивку Flashforge: {}'
-+  'Can''t return to Snapmaker firmware: {}': 'Не удалось вернуть прошивку Snapmaker: {}'
-   'Change the nozzle size to {}?': 'Изменить размер сопла на {}?'
-   'Changing the nozzle size... Klipper will restart.': 'Смена размера сопла... Klipper перезапустится.'
-   'Check that every part of the printer answers': 'Проверка, что все узлы принтера отвечают'
+ void RecoveryRow::fetch() {
+diff --git a/tests/unit/double_bind_widgets.inc b/tests/unit/double_bind_widgets.inc
+index 23b9e8c2..62c724f7 100644
+--- a/tests/unit/double_bind_widgets.inc
++++ b/tests/unit/double_bind_widgets.inc
+@@ -95,7 +95,8 @@ static const BindGroup kDoubleBindWidgets[] = {
+     {"settings_system_overlay", "row_ad5x_log_mode", 0, {}, 0, BindKind::Flag, "hidden", {{"settings_advanced", -1}, {"ad5x_log_available", -1}}, 2, {{0, 0}, {1, 0}}, 2, true},
+     {"settings_system_overlay", "container_kiln_rootpw", 0, {}, 0, BindKind::Flag, "hidden", {{"settings_advanced", -1}, {"kiln_rootpw_state", -1}}, 2, {{0, 0}, {1, 0}}, 2, true},
+     {"settings_system_overlay", "row_kiln_boot_recovery", 0, {}, 0, BindKind::Flag, "hidden", {{"settings_advanced", -1}, {"kiln_boot_recovery_available", -1}}, 2, {{0, 0}, {1, 0}}, 2, true},
+-    {"settings_system_overlay", "row_kiln_return_stock", 0, {}, 0, BindKind::Flag, "hidden", {{"settings_advanced", -1}, {"kiln_return_stock_available", -1}}, 2, {{0, 0}, {1, 0}}, 2, true},
++    {"settings_system_overlay", "row_kiln_return_stock", 0, {}, 0, BindKind::Flag, "hidden", {{"settings_advanced", -1}, {"kiln_return_stock_available", 1}}, 2, {{0, 0}, {1, 2}}, 2, true},
++    {"settings_system_overlay", "row_kiln_return_snapmaker", 0, {}, 0, BindKind::Flag, "hidden", {{"settings_advanced", -1}, {"kiln_return_stock_available", 2}}, 2, {{0, 0}, {1, 3}}, 2, true},
+     {"settings_system_overlay", "container_kiln_extended_memory", 0, {}, 0, BindKind::Flag, "hidden", {{"settings_advanced", -1}, {"kiln_extended_memory_available", -1}}, 2, {{0, 0}, {1, 0}}, 2, true},
+     {"settings_system_overlay", "container_kiln_webui", 0, {}, 0, BindKind::Flag, "hidden", {{"settings_advanced", -1}, {"kiln_webui_state", -1}}, 2, {{0, 0}, {1, 0}}, 2, true},
+     {"settings_system_overlay", "container_kiln_host", 0, {}, 0, BindKind::Flag, "hidden", {{"settings_advanced", -1}, {"kiln_host_available", -1}}, 2, {{0, 0}, {1, 0}}, 2, true},
+diff --git a/tests/unit/test_settings_advanced.cpp b/tests/unit/test_settings_advanced.cpp
+index df98226a..a33b60d5 100644
+--- a/tests/unit/test_settings_advanced.cpp
++++ b/tests/unit/test_settings_advanced.cpp
+@@ -118,7 +118,8 @@ const std::vector<Split>& splits() {
+         {"settings_system_overlay",
+          {"container_performance", "row_storage", "container_telemetry",
+           "row_telemetry_view_data", "row_log_level", "row_ad5x_log_mode", "container_kiln_rootpw",
+-          "row_kiln_boot_recovery", "row_kiln_return_stock", "container_kiln_extended_memory",
++          "row_kiln_boot_recovery", "row_kiln_return_stock", "row_kiln_return_snapmaker",
++          "container_kiln_extended_memory",
+           "container_kiln_webui", "container_kiln_host"},
+          {"row_security", "row_restart_helix", "row_factory_reset", "row_restore_stock_screen"}},
+         {"settings_help_overlay",
+diff --git a/tests/unit/test_settings_kiln_recovery.cpp b/tests/unit/test_settings_kiln_recovery.cpp
+index bb6dc226..92e654e5 100644
+--- a/tests/unit/test_settings_kiln_recovery.cpp
++++ b/tests/unit/test_settings_kiln_recovery.cpp
+@@ -17,6 +17,7 @@
+ #include "../fake_moonraker_client.h"
+ #include "../lvgl_test_fixture.h"
+ #include "moonraker_error.h"
++#include "on_kiln_printer.h"
+ 
+ #include <optional>
+ #include <string>
+@@ -306,6 +307,7 @@ TEST_CASE_METHOD(KilnRecoveryRowFixture, "Kiln recovery: the rows follow kiln_os
+     CHECK_FALSE(recovery::row().boot_recovery());
+ 
+     SECTION("the AD5X: both") {
++        const helix::test::OnKilnPrinter on(helix::test::kAd5x);
+         fetched(info({"boot_recovery", "return_stock"}));
+         CHECK(subject("kiln_boot_recovery_available") == 1);
+         CHECK(subject("kiln_return_stock_available") == 1);
+@@ -313,6 +315,7 @@ TEST_CASE_METHOD(KilnRecoveryRowFixture, "Kiln recovery: the rows follow kiln_os
+         CHECK(recovery::row().return_stock());
+     }
+     SECTION("each on its own") {
++        const helix::test::OnKilnPrinter on(helix::test::kAd5x);
+         fetched(info({"boot_recovery"}));
+         CHECK(subject("kiln_boot_recovery_available") == 1);
+         CHECK(subject("kiln_return_stock_available") == 0);
+@@ -320,6 +323,13 @@ TEST_CASE_METHOD(KilnRecoveryRowFixture, "Kiln recovery: the rows follow kiln_os
+         CHECK(subject("kiln_boot_recovery_available") == 0);
+         CHECK(subject("kiln_return_stock_available") == 1);
+     }
++    SECTION("the Snapmaker U1: its own row, no recovery OS") {
++        const helix::test::OnKilnPrinter on(helix::test::kSnapmakerU1);
++        fetched(info({"return_stock"}));
++        CHECK(subject("kiln_boot_recovery_available") == 0);
++        CHECK(subject("kiln_return_stock_available") == 2);
++        CHECK(recovery::row().return_stock());
++    }
+     SECTION("another printer: neither") {
+         fetched(info({"boot_recovery", "return_stock"}));
+         fetched(info({}));
+diff --git a/tests/unit/test_settings_system_callbacks.cpp b/tests/unit/test_settings_system_callbacks.cpp
+index ec163377..207787d4 100644
+--- a/tests/unit/test_settings_system_callbacks.cpp
++++ b/tests/unit/test_settings_system_callbacks.cpp
+@@ -125,6 +125,7 @@ TEST_CASE_METHOD(SystemCallbacksFixture, "System page: every action row runs its
+                              Binding{"row_restart_helix", "on_restart_helix_settings_clicked"},
+                              Binding{"row_kiln_boot_recovery", "on_kiln_boot_recovery_clicked"},
+                              Binding{"row_kiln_return_stock", "on_kiln_return_stock_clicked"},
++                             Binding{"row_kiln_return_snapmaker", "on_kiln_return_stock_clicked"},
+                              Binding{"row_factory_reset", "on_factory_reset_clicked"}}) {
+         CAPTURE(b.row, b.callback);
+         CHECK(row_runs(b.row, b.callback));
+@@ -296,8 +297,18 @@ TEST_CASE_METHOD(SystemCallbacksFixture,
+     CHECK(lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN));
+     lv_subject_set_int(recovery, recovery_before);
+ 
++    // The Snapmaker U1 has a row of its own
++    lv_obj_t* u1_row = lv_obj_find_by_name(root_, "row_kiln_return_snapmaker");
++    REQUIRE(u1_row != nullptr);
++    CHECK(lv_obj_has_flag(u1_row, LV_OBJ_FLAG_HIDDEN));
++    lv_subject_set_int(available, 2);
++    process_lvgl(5);
++    CHECK_FALSE(lv_obj_has_flag(u1_row, LV_OBJ_FLAG_HIDDEN));
++    CHECK(lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN));
++
+     lv_subject_set_int(available, 1);
+     process_lvgl(5);
++    CHECK(lv_obj_has_flag(u1_row, LV_OBJ_FLAG_HIDDEN));
+     CHECK_FALSE(lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN));
+ 
+     lv_subject_set_int(print_active, 1);
 diff --git a/ui_xml/settings_system_overlay.xml b/ui_xml/settings_system_overlay.xml
-index f4ce7dbc5e..b84699e641 100644
+index f4ce7dbc..f6fba8fa 100644
 --- a/ui_xml/settings_system_overlay.xml
 +++ b/ui_xml/settings_system_overlay.xml
-@@ -142,8 +142,8 @@
-              Flashforge's firmware back; greyed during a print; only where
-              kiln_os lists return_stock (the AD5X) -->
-         <setting_action_row name="row_kiln_return_stock"
--                            label="Return to Flashforge firmware" icon="undo"
--                            description="Restart into the recovery OS to put Flashforge's own firmware back"
-+                            label="Return to Snapmaker firmware" icon="undo"
-+                            description="Restart with the Snapmaker firmware in the other slot"
+@@ -146,7 +146,16 @@
+                             description="Restart into the recovery OS to put Flashforge's own firmware back"
                              callback="on_kiln_return_stock_clicked" disabled="print_active">
            <bind_flag_if_eq subject="settings_advanced" flag="hidden" ref_value="0"/>
-           <bind_flag_if_eq subject="kiln_return_stock_available" flag="hidden" ref_value="0"/>
+-          <bind_flag_if_eq subject="kiln_return_stock_available" flag="hidden" ref_value="0"/>
++          <bind_flag_if_not_eq subject="kiln_return_stock_available" flag="hidden" ref_value="1"/>
++        </setting_action_row>
++        <!-- Kiln OS on the Snapmaker U1: the same, but its own firmware is still
++             in the other slot (kiln_return_stock_available 2) -->
++        <setting_action_row name="row_kiln_return_snapmaker"
++                            label="Return to Snapmaker firmware" icon="undo"
++                            description="Restart with the Snapmaker firmware in the other slot"
++                            callback="on_kiln_return_stock_clicked" disabled="print_active">
++          <bind_flag_if_eq subject="settings_advanced" flag="hidden" ref_value="0"/>
++          <bind_flag_if_not_eq subject="kiln_return_stock_available" flag="hidden" ref_value="2"/>
+         </setting_action_row>
+         <!-- Kiln OS: Extended memory, all 512 MiB from the next start
+              (machine.kiln_os.post_memory); only where the board has 512 MiB,

@@ -63,7 +63,7 @@ FOLDER_ORDER_ONLY = {"helixscreen"}
 
 # Series every image gets whole, every printer's folder in this order: one
 # program for all of them (buildroot/package/helixscreen/helixscreen.mk)
-EVERY_FOLDER = {"helixscreen": ("shared", "ad5x", "creator5")}
+EVERY_FOLDER = {"helixscreen": ("shared", "ad5x", "creator5", "snapmakeru1")}
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAME = re.compile(r"^(\d{4})-.+\.patch$")

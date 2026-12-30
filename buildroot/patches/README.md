@@ -13,7 +13,7 @@ Here (`buildroot/patches/<folder>/<package>/`) for the Buildroot packages:
 the defconfig's `BR2_GLOBAL_PATCH_DIR` lists `shared` and the printer's
 folder, and Buildroot applies each folder's `<package>/` patches in name order.
 HelixScreen is the exception: one program serves every printer, so every
-image's gets `shared/`, `ad5x/` and `creator5/`, in that order
+image's gets `shared/`, `ad5x/`, `creator5/` and `snapmakeru1/`, in that order
 (`package/helixscreen/helixscreen.mk`). Its folders say whose a patch is and
 who reviews it.
 The other series use the same folders: `kernel-ingenic66/patches/`,

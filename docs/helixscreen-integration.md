@@ -23,8 +23,8 @@ for `LW` `https://github.com/Hrybmo/lesswaste/blob/3d42421a6ed020baaa7563c94a56a
 
 ## Our patches
 
-`buildroot/patches/shared/helixscreen/`, `buildroot/patches/ad5x/helixscreen/` and
-`buildroot/patches/creator5/helixscreen/` (every build applies all three, in this order) on
+`buildroot/patches/shared/helixscreen/`, then the same folder in `ad5x/`, `creator5/` and
+`snapmakeru1/` (every build applies all of them, in this order) on
 HelixScreen v1.2.0-beta.1 (`buildroot/patches/README.md`): 109
 patches for the AD5X, `0001` to `0126`, and the Creator 5's, `0119` and `0120` first (`0122` to `0124` are not used on this line: the
 Creator 5 build branch has them; the AD5X's other missing numbers were dropped because upstream

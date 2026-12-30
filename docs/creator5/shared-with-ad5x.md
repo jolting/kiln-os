@@ -121,8 +121,8 @@ Rules from `buildroot/patches/README.md`:
 - Strings are shared: a printer patch's strings go in `shared/` as `NNNN-name-strings.patch`.
 - Numbers record when a patch was written; folders decide the apply order. A new patch takes the
   next free number in its series, whatever its folder.
-- **HelixScreen's folders are all applied in every build**, `shared/`, `ad5x/`, then
-  `creator5/`: it is one program for every printer. They apply in folder order only
+- **HelixScreen's folders are all applied in every build**, `shared/`, `ad5x/`,
+  `creator5/`, then `snapmakeru1/`: it is one program for every printer. They apply in folder order only
   (`FOLDER_ORDER_ONLY` in `tools/check_patch_order.py`).
 
 `tools/check_patch_order.py` checks the numbering of every series; `--apply SERIES SOURCE`
