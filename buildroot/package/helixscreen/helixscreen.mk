@@ -227,4 +227,4 @@ $(eval $(generic-package))
 # printer's folder goes last. For this package's patch step alone: Buildroot's
 # pkg-patch-hash-dirs reads the variable there.
 $(HELIXSCREEN_TARGET_PATCH): private BR2_GLOBAL_PATCH_DIR = \
-	$(addprefix $(BR2_EXTERNAL_AD5X_PATH)/patches/,shared ad5x creator5)
+	$(addprefix $(BR2_EXTERNAL_AD5X_PATH)/patches/,shared ad5x creator5 snapmakeru1)

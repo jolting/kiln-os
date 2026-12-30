@@ -27,22 +27,23 @@ per printer comes back.
 
 Upstream-Status: Inappropriate [Kiln-specific]
 ---
- include/kiln_device.h                |  57 +++++++++++
+ include/kiln_device.h                |  65 ++++++++++++
  mk/splash.mk                         |   6 ++
  mk/watchdog.mk                       |   6 ++
+ src/application/application.cpp      |   2 +
  src/application/xml_hot_reloader.cpp |  10 ++
- src/platform/kiln_device.cpp         | 177 +++++++++++++++++++++++++++++++++++
+ src/platform/kiln_device.cpp         | 190 +++++++++++++++++++++++++++++++++++
  src/xml_registration.cpp             |   3 +-
- tests/unit/on_kiln_printer.h         |  34 +++++++
- tests/unit/test_kiln_device.cpp      |  78 +++++++++++++++
- 8 files changed, 370 insertions(+), 1 deletion(-)
+ tests/unit/on_kiln_printer.h         |  37 +++++++
+ tests/unit/test_kiln_device.cpp      |  89 ++++++++++++++++
+ 9 files changed, 407 insertions(+), 1 deletion(-)
 
 diff --git a/include/kiln_device.h b/include/kiln_device.h
 new file mode 100644
-index 00000000..8992ac2c
+index 00000000..dcbd4279
 --- /dev/null
 +++ b/include/kiln_device.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,65 @@
 +// Copyright (C) 2026 356C LLC
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -80,6 +81,14 @@ index 00000000..8992ac2c
 +/// A feature's parameter as text ("alignment_bowl", "4", "true"), empty
 +/// without it
 +std::string param(const std::string& feature, const std::string& name);
++
++/// What was wrong with the description, empty when nothing was
++const std::string& description_problem();
++
++/// Writes the printer, or description_problem() as an error, into the log.
++/// Called once the log is there: the first question comes before that, and what
++/// is logged then is lost
++void log_printer();
 +
 +/// For tests: the text of both files in their place ("" for a file that isn't
 +/// there), std::nullopt for the real ones
@@ -148,6 +157,26 @@ index 7b4f44a3..71259c81 100644
  # board_identity.cpp reads release_info.json through json_util, whose lookups
  # are compiled once in json_utils.cpp, so it links with every binary that does.
  $(BUILD_DIR)/watchdog/json_utils.o: src/core/json_utils.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/watchdog
+diff --git a/src/application/application.cpp b/src/application/application.cpp
+index e9bbb22f..f647d62f 100644
+--- a/src/application/application.cpp
++++ b/src/application/application.cpp
+@@ -40,6 +40,7 @@
+ #include "input_settings_manager.h"
+ #include "job_queue_state.h"
+ #include "keyboard_shortcuts.h"
++#include "kiln_device.h"
+ #include "lan_client_auth_router.h"
+ #include "layout_manager.h"
+ #include "led/led_auto_state.h"
+@@ -620,6 +621,7 @@ int Application::run(int argc, char** argv) {
+ 
+     spdlog::info("[Application] ========================");
+     spdlog::info("[Application] HelixScreen {} ({})", helix_version(), helix_git_hash());
++    helix::kiln::log_printer();
+ 
+     // --test aborts on the first LVGL call made off the LVGL thread, as the unit
+     // tests do; HELIX_LVGL_THREAD_CHECK=report logs each call site and carries on.
 diff --git a/src/application/xml_hot_reloader.cpp b/src/application/xml_hot_reloader.cpp
 index 4a53fd1e..b9dd2a01 100644
 --- a/src/application/xml_hot_reloader.cpp
@@ -178,10 +207,10 @@ index 4a53fd1e..b9dd2a01 100644
          if (helix::is_xml_component_cpp_extended(comp_name)) {
 diff --git a/src/platform/kiln_device.cpp b/src/platform/kiln_device.cpp
 new file mode 100644
-index 00000000..22c92bd6
+index 00000000..0c723a1e
 --- /dev/null
 +++ b/src/platform/kiln_device.cpp
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,190 @@
 +// Copyright (C) 2026 356C LLC
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -216,12 +245,15 @@ index 00000000..22c92bd6
 +        "feature_params": {"tool.multi": {"nozzle_height": "alignment_bowl"}}})"},
 +    {"Creator5Pro", R"({"id": "creator5", "features": {"filament.ifs": false, "tool.multi": true},
 +        "feature_params": {"tool.multi": {"nozzle_height": "alignment_bowl"}}})"},
++    {"SnapmakerU1", R"({"id": "snapmakeru1",
++        "features": {"filament.ifs": false, "tool.multi": true}})"},
 +};
 +
 +struct Device {
 +    std::string id;
 +    std::set<std::string> features;
 +    std::map<std::string, std::string> params; // "feature name"
++    std::string problem; // why it isn't the description's, for the log
 +};
 +
 +/// std::nullopt for a text that is no description: not JSON, no id, no features
@@ -279,25 +311,23 @@ index 00000000..22c92bd6
 +/// The printer from the description, else from os-release
 +Device identify(const std::string& json, const std::string& os_release) {
 +    if (auto described = parse(json)) {
-+        spdlog::info("[KilnDevice] {}", described->id);
 +        return *described;
 +    }
-+    const char* what = json.empty() ? "is missing or empty" : "is broken";
++    const std::string what = std::string(kDeviceFile) +
++                             (json.empty() ? " is missing or empty" : " is broken");
 +    const std::string name = codename(os_release);
 +    for (const auto& [known, text] : kKnownPrinters) {
 +        if (name == known) {
-+            spdlog::error("[KilnDevice] {} {}: going by {}'s {}", kDeviceFile, what, kOsRelease,
-+                          name);
-+            return parse(text).value_or(Device{});
++            Device d = parse(text).value_or(Device{});
++            d.problem = what + ": going by " + kOsRelease + "'s " + name;
++            return d;
 +        }
 +    }
-+    if (json.empty()) {
-+        spdlog::info("[KilnDevice] no description"); // not Kiln OS
-+    } else {
-+        spdlog::error("[KilnDevice] {} {}, and {} names no printer known here ('{}')", kDeviceFile,
-+                      what, kOsRelease, name);
++    Device d;
++    if (!json.empty()) { // without the file it isn't Kiln OS
++        d.problem = what + ", and " + kOsRelease + " names no printer known here ('" + name + "')";
 +    }
-+    return Device{};
++    return d;
 +}
 +
 +std::string read_file(const char* path) {
@@ -332,6 +362,18 @@ index 00000000..22c92bd6
 +    const auto& params = device().params;
 +    const auto it = params.find(feature + " " + name);
 +    return it == params.end() ? std::string() : it->second;
++}
++
++const std::string& description_problem() {
++    return device().problem;
++}
++
++void log_printer() {
++    if (const std::string& problem = description_problem(); !problem.empty()) {
++        spdlog::error("[KilnDevice] {}", problem);
++    } else {
++        spdlog::info("[KilnDevice] {}", device_id().empty() ? "no description" : device_id());
++    }
 +}
 +
 +void set_device_json_for_test(const std::optional<std::string>& json,
@@ -382,10 +424,10 @@ index c30c9157..af580c9a 100644
          spdlog::error("[XML Registration] Failed to register: {}", path);
 diff --git a/tests/unit/on_kiln_printer.h b/tests/unit/on_kiln_printer.h
 new file mode 100644
-index 00000000..b406d81f
+index 00000000..b799bb1b
 --- /dev/null
 +++ b/tests/unit/on_kiln_printer.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,37 @@
 +// Copyright (C) 2026 356C LLC
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -406,6 +448,9 @@ index 00000000..b406d81f
 +  "features": {"filament.ifs": false, "filament.lanes": true, "tool.multi": true, "chamber.door": "runtime"},
 +  "feature_params": {"tool.multi": {"count": 4, "kind": "docked_head", "idle_heating": true,
 +    "xy_alignment": "alignment_bowl", "nozzle_height": "alignment_bowl"}}})";
++inline constexpr const char* kSnapmakerU1 = R"({"id": "snapmakeru1",
++  "features": {"filament.ifs": false, "filament.lanes": true, "tool.multi": true},
++  "feature_params": {"tool.multi": {"count": 4, "kind": "docked_head", "idle_heating": true}}})";
 +
 +/// This printer until the end of the scope
 +struct OnKilnPrinter {
@@ -422,10 +467,10 @@ index 00000000..b406d81f
 +} // namespace helix::test
 diff --git a/tests/unit/test_kiln_device.cpp b/tests/unit/test_kiln_device.cpp
 new file mode 100644
-index 00000000..f58735b9
+index 00000000..83a6dfac
 --- /dev/null
 +++ b/tests/unit/test_kiln_device.cpp
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,89 @@
 +// Copyright (C) 2026 356C LLC
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -484,6 +529,10 @@ index 00000000..f58735b9
 +        INFO(json);
 +        on(json, "NAME=\"Kiln OS\"\nVERSION_CODENAME=\"AD5X\"\nID=buildroot\n");
 +        CHECK(helix::kiln::device_id() == "ad5x");
++        CHECK(helix::kiln::description_problem() ==
++              std::string("/etc/kiln/device.json ") +
++                  (*json ? "is broken" : "is missing or empty") +
++                  ": going by /etc/os-release's AD5X");
 +        CHECK(helix::kiln::has("filament.ifs"));
 +        CHECK_FALSE(helix::kiln::has("tool.multi"));
 +        for (const char* name : {"VERSION_CODENAME=\"Creator5\"", "VERSION_CODENAME=Creator5Pro\r\n"}) {
@@ -493,14 +542,21 @@ index 00000000..f58735b9
 +            CHECK_FALSE(helix::kiln::has("filament.ifs"));
 +            CHECK(helix::kiln::param("tool.multi", "nozzle_height") == "alignment_bowl");
 +        }
++        on(json, "VERSION_CODENAME=\"SnapmakerU1\"");
++        CHECK(helix::kiln::device_id() == "snapmakeru1");
++        CHECK(helix::kiln::has("tool.multi"));
++        CHECK(helix::kiln::param("tool.multi", "nozzle_height").empty());
 +        // Another system, zMod's "<printer> <version>" among them, or no name
 +        for (const char* other : {"", "VERSION_CODENAME=noble\n", "VERSION_CODENAME=\"AD5X 1.6\"",
 +                                  "VERSION_CODENAME=\"\"", "VERSION_CODENAME="}) {
 +            on(json, other);
 +            CHECK(helix::kiln::device_id().empty());
++            // No file and no printer's name is a system that isn't Kiln OS
++            CHECK(helix::kiln::description_problem().empty() == (*json == 0));
 +        }
 +    }
 +    // A good description goes before os-release
 +    on(kCreator5, "VERSION_CODENAME=\"AD5X\"");
 +    CHECK(helix::kiln::device_id() == "creator5");
++    CHECK(helix::kiln::description_problem().empty());
 +}

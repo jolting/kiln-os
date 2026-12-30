@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DIEHARDave <diehard.dave@gmail.com>
+Date: Sat, 26 Dec 2026 08:00:00 +0000
+Subject: [PATCH] settings: Return to Snapmaker firmware on the U1 (strings)
+
+The English and Russian for snapmakeru1's patch of this number, beside the
+texts for Flashforge's firmware.
+
+Upstream: not applicable (Kiln OS specific)
+
+---
+ translations/en.yml | 6 ++++++
+ translations/ru.yml | 6 ++++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/translations/en.yml b/translations/en.yml
+index 54452eda..fe58e337 100644
+--- a/translations/en.yml
++++ b/translations/en.yml
+@@ -8285,3 +8285,9 @@ translations:
+   "T0 to T3 and the bed tuned, saved": "T0 to T3 and the bed tuned, saved"
+   "All heaters": "All heaters"
+   "T0 to T3 and the bed, one by one": "T0 to T3 and the bed, one by one"
++  # Kiln OS: Return to Snapmaker firmware, the U1 (patch 0171)
++  "Return to Snapmaker firmware": "Return to Snapmaker firmware"
++  "Return to Snapmaker firmware?": "Return to Snapmaker firmware?"
++  "Restart with the Snapmaker firmware in the other slot": "Restart with the Snapmaker firmware in the other slot"
++  "The printer restarts with the Snapmaker firmware in its other slot. Your print files stay. To come back, install Kiln OS again with Local Update.": "The printer restarts with the Snapmaker firmware in its other slot. Your print files stay. To come back, install Kiln OS again with Local Update."
++  "Can't return to Snapmaker firmware: {}": "Can't return to Snapmaker firmware: {}"
+diff --git a/translations/ru.yml b/translations/ru.yml
+index 157b4c74..e8fab7eb 100644
+--- a/translations/ru.yml
++++ b/translations/ru.yml
+@@ -8333,3 +8333,9 @@ translations:
+   "T0 to T3 and the bed tuned, saved": "T0–T3 и стол настроены, сохранено"
+   "All heaters": "Все нагреватели"
+   "T0 to T3 and the bed, one by one": "T0–T3 и стол, по очереди"
++  # Kiln OS: Return to Snapmaker firmware, the U1 (patch 0171)
++  "Return to Snapmaker firmware": "Вернуть прошивку Snapmaker"
++  "Return to Snapmaker firmware?": "Вернуть прошивку Snapmaker?"
++  "Restart with the Snapmaker firmware in the other slot": "Перезапуск с прошивкой Snapmaker из второго слота"
++  "The printer restarts with the Snapmaker firmware in its other slot. Your print files stay. To come back, install Kiln OS again with Local Update.": "Принтер перезапустится с прошивкой Snapmaker из второго слота. Файлы печати сохранятся. Чтобы вернуться, снова установите Kiln OS через Local Update."
++  "Can't return to Snapmaker firmware: {}": "Не удалось вернуть прошивку Snapmaker: {}"
