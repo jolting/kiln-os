@@ -15,10 +15,27 @@ message, its progress and each tool's state, read once a second from
 kiln_setup and creator5_carriage. A prompt that isn't such a run's opens as a
 dialog, as before.
 ---
+ include/tool_offset_calibration.h                  |   5 +
+ include/ui_kiln_run_overlay.h                      | 120 ++++++++
+ include/ui_panel_calibration_zoffset.h             |  10 +
+ src/application/gcode_response_routing.cpp         |   7 +
+ src/application/subject_initializer.cpp            |   2 +
+ src/printer/printer_state.cpp                      |   4 +
+ src/printer/tool_offset_calibration.cpp            |   9 +
+ src/ui/calibration/ui_kiln_run_overlay.cpp         | 341 +++++++++++++++++++++
+ .../ui_panel_calibration_tool_offset.cpp           |   7 +
+ .../calibration/ui_panel_calibration_zoffset.cpp   |  42 +++
+ ui_xml/calibration_hub_overlay.xml                 |   2 +-
+ ui_xml/calibration_zoffset_panel.xml               |  64 +++-
+ ui_xml/controls_panel.xml                          |   2 +-
+ ui_xml/kiln_run_overlay.xml                        |  78 +++++
+ 14 files changed, 686 insertions(+), 7 deletions(-)
+
 diff --git a/include/tool_offset_calibration.h b/include/tool_offset_calibration.h
+index 2794e4ef..e014c50a 100644
 --- a/include/tool_offset_calibration.h
 +++ b/include/tool_offset_calibration.h
-@@ -49,6 +49,11 @@
+@@ -49,6 +49,11 @@ class PrinterDiscovery;
  
  namespace helix::tool_offset_calibration {
  
@@ -32,6 +49,7 @@ diff --git a/include/tool_offset_calibration.h b/include/tool_offset_calibration
      None,          ///< No automatic calibration: the entry is hidden
 diff --git a/include/ui_kiln_run_overlay.h b/include/ui_kiln_run_overlay.h
 new file mode 100644
+index 00000000..97d75051
 --- /dev/null
 +++ b/include/ui_kiln_run_overlay.h
 @@ -0,0 +1,120 @@
@@ -156,9 +174,10 @@ new file mode 100644
 +
 +} // namespace helix::ui
 diff --git a/include/ui_panel_calibration_zoffset.h b/include/ui_panel_calibration_zoffset.h
+index 09a755f9..c013a433 100644
 --- a/include/ui_panel_calibration_zoffset.h
 +++ b/include/ui_panel_calibration_zoffset.h
-@@ -257,6 +257,13 @@
+@@ -257,6 +257,13 @@ class ZOffsetCalibrationPanel : public OverlayBase {
      void handle_kiln_tool_step(int direction);
      /// The result page's Next button: the next head, calibrated at once.
      void handle_kiln_next_tool();
@@ -172,7 +191,7 @@ diff --git a/include/ui_panel_calibration_zoffset.h b/include/ui_panel_calibrati
      /// Read each head's drop and saved offset from Kiln (one query), then
      /// refresh the chooser's saved-offset line.
      void query_kiln_heights();
-@@ -314,6 +321,9 @@
+@@ -319,6 +326,9 @@ class ZOffsetCalibrationPanel : public OverlayBase {
      helix::Subject warm_bed_subject_{};
      /// Kiln's head chooser: the tool count where it shows, 0 hides it
      helix::Subject kiln_tools_subject_{};
@@ -183,6 +202,7 @@ diff --git a/include/ui_panel_calibration_zoffset.h b/include/ui_panel_calibrati
      char kiln_tool_text_buf_[48] = {};
      helix::Subject kiln_next_text_subject_{};
 diff --git a/src/application/gcode_response_routing.cpp b/src/application/gcode_response_routing.cpp
+index f0b7b9e6..83303a87 100644
 --- a/src/application/gcode_response_routing.cpp
 +++ b/src/application/gcode_response_routing.cpp
 @@ -3,6 +3,7 @@
@@ -193,7 +213,7 @@ diff --git a/src/application/gcode_response_routing.cpp b/src/application/gcode_
  #include "ui_toast_manager.h"
  
  #include "action_prompt_manager.h"
-@@ -94,6 +95,11 @@
+@@ -94,6 +95,11 @@ void GcodeResponseRouting::attach(IMoonrakerClient* client, IMoonrakerAPI* api)
              m_action_prompt_manager->closed_on_screen(PromptCloseKind::External);
              return;
          }
@@ -205,7 +225,7 @@ diff --git a/src/application/gcode_response_routing.cpp b/src/application/gcode_
          spdlog::info("[ActionPrompt] Showing prompt: {}", data.title);
          lv_obj_t* screen = lv_screen_active();
          if (m_action_prompt_modal && screen) {
-@@ -105,6 +111,7 @@
+@@ -105,6 +111,7 @@ void GcodeResponseRouting::attach(IMoonrakerClient* client, IMoonrakerAPI* api)
  
      m_action_prompt_manager->set_on_close([this]() {
          spdlog::info("[ActionPrompt] Closing prompt");
@@ -214,9 +234,10 @@ diff --git a/src/application/gcode_response_routing.cpp b/src/application/gcode_
              m_action_prompt_modal->hide();
          }
 diff --git a/src/application/subject_initializer.cpp b/src/application/subject_initializer.cpp
+index 53995543..287a6198 100644
 --- a/src/application/subject_initializer.cpp
 +++ b/src/application/subject_initializer.cpp
-@@ -7,6 +7,7 @@
+@@ -9,6 +9,7 @@
  #include "ui_bed_drying_modal.h"
  #include "ui_calibration_hub_overlay.h"
  #include "ui_calibration_routine_overlay.h"
@@ -224,7 +245,7 @@ diff --git a/src/application/subject_initializer.cpp b/src/application/subject_i
  #include "ui_calibration_run_overlay.h"
  #include "ui_chamber_air_notices.h"
  #include "ui_component_keypad.h"
-@@ -402,6 +403,7 @@
+@@ -416,6 +417,7 @@ void SubjectInitializer::init_panel_subjects(helix::IMoonrakerAPI* api) {
      helix::ui::init_tool_offset_row_handler();
      helix::ui::init_stepper_resonance_cal_row_handler();
      helix::ui::init_calibration_routine_handlers();
@@ -233,27 +254,33 @@ diff --git a/src/application/subject_initializer.cpp b/src/application/subject_i
      helix::ui::init_calibration_hub_row_handler();
  #if !defined(HELIX_PLATFORM_ESP32)
 diff --git a/src/printer/printer_state.cpp b/src/printer/printer_state.cpp
+index a9df99ed..426504d4 100644
 --- a/src/printer/printer_state.cpp
 +++ b/src/printer/printer_state.cpp
-@@ -1111,8 +1111,14 @@
+@@ -13,6 +13,7 @@
+ 
+ #include "printer_state.h"
+ 
++#include "kiln_device.h"
+ #include "app_globals.h"
+ #include "capability_overrides.h"
+ #include "chamber_heater_assignment.h"
+@@ -1132,7 +1133,10 @@ void PrinterState::set_printer_type_internal(const std::string& type) {
  
      // Does the automatic tool offset calibration make the paper test redundant?
      // Opt-in per printer; the default keeps the paper test for the reference tool.
-+#ifdef HELIX_KILN_CREATOR5
-+    // The Z offset page has Kiln's paper test and bowl beside the tool offsets'
-+    // guided run: both entries show
-+    capabilities_state().set_hide_manual_z_calibration(false);
-+#else
++    // Not where Kiln measures the heads' nozzles: its Z offset page has the paper
++    // test and the bowl beside the tool offsets' guided run, both entries show
      capabilities_state().set_hide_manual_z_calibration(
++        kiln::param("tool.multi", "nozzle_height").empty() &&
          PrinterDetector::hide_manual_z_calibration(type));
-+#endif
  
      // Recalculate composite visibility subjects
-     update_gcode_modification_visibility();
 diff --git a/src/printer/tool_offset_calibration.cpp b/src/printer/tool_offset_calibration.cpp
+index 71d71e1e..97ab5f95 100644
 --- a/src/printer/tool_offset_calibration.cpp
 +++ b/src/printer/tool_offset_calibration.cpp
-@@ -99,6 +99,13 @@
+@@ -99,6 +99,13 @@ bool wizard_prompt_detect(const PrinterDiscovery& hw) {
             hw.has_macro(kWizardPromptMacro);
  }
  
@@ -267,7 +294,7 @@ diff --git a/src/printer/tool_offset_calibration.cpp b/src/printer/tool_offset_c
  /// Precedence order: the first row that detects wins.
  const Row kRows[] = {
  #if HELIX_HAS_SNAPMAKER
-@@ -107,6 +114,8 @@
+@@ -107,6 +114,8 @@ const Row kRows[] = {
  #endif
      {"INDX seat by hand", indx::supports_seat_by_hand, ProcedureKind::GuidedFlow,
       indx::kSeatByHandFlowId, TR_NOOP("Seat a tool by hand for the first Z home")},
@@ -278,6 +305,7 @@ diff --git a/src/printer/tool_offset_calibration.cpp b/src/printer/tool_offset_c
       /*needs_homed_idle=*/true, /*persists_itself=*/true},
 diff --git a/src/ui/calibration/ui_kiln_run_overlay.cpp b/src/ui/calibration/ui_kiln_run_overlay.cpp
 new file mode 100644
+index 00000000..b7d9611f
 --- /dev/null
 +++ b/src/ui/calibration/ui_kiln_run_overlay.cpp
 @@ -0,0 +1,341 @@
@@ -623,6 +651,7 @@ new file mode 100644
 +
 +} // namespace helix::ui
 diff --git a/src/ui/calibration/ui_panel_calibration_tool_offset.cpp b/src/ui/calibration/ui_panel_calibration_tool_offset.cpp
+index d6cd9795..2b7b503c 100644
 --- a/src/ui/calibration/ui_panel_calibration_tool_offset.cpp
 +++ b/src/ui/calibration/ui_panel_calibration_tool_offset.cpp
 @@ -2,6 +2,8 @@
@@ -634,7 +663,7 @@ diff --git a/src/ui/calibration/ui_panel_calibration_tool_offset.cpp b/src/ui/ca
  #include "ui_batch_filament_modal.h"
  #include "ui_calibration_holds.h"
  #include "ui_callback_helpers.h"
-@@ -850,6 +852,11 @@
+@@ -850,6 +852,11 @@ void open_tool_offset_cal_panel(lv_obj_t* parent_screen) {
          return;
      }
      case cal::ProcedureKind::PrinterPrompt: {
@@ -647,6 +676,7 @@ diff --git a/src/ui/calibration/ui_panel_calibration_tool_offset.cpp b/src/ui/ca
          // picker's rows are the backend's heads; with none known yet (no
          // backend, or one still discovering) the bare macro measures them all.
 diff --git a/src/ui/calibration/ui_panel_calibration_zoffset.cpp b/src/ui/calibration/ui_panel_calibration_zoffset.cpp
+index 1d3de003..905dec77 100644
 --- a/src/ui/calibration/ui_panel_calibration_zoffset.cpp
 +++ b/src/ui/calibration/ui_panel_calibration_zoffset.cpp
 @@ -3,6 +3,8 @@
@@ -666,7 +696,7 @@ diff --git a/src/ui/calibration/ui_panel_calibration_zoffset.cpp b/src/ui/calibr
  #include <memory>
  #include <utility>
  
-@@ -93,6 +96,7 @@
+@@ -97,6 +100,7 @@ void ZOffsetCalibrationPanel::init_subjects() {
      // Warm bed toggle (default off)
      UI_MANAGED_SUBJECT_INT(warm_bed_subject_, 0, "zoffset_warm_bed", subjects_);
      UI_MANAGED_SUBJECT_INT(kiln_tools_subject_, 0, "zoffset_kiln_tools", subjects_);
@@ -674,7 +704,7 @@ diff --git a/src/ui/calibration/ui_panel_calibration_zoffset.cpp b/src/ui/calibr
      UI_MANAGED_SUBJECT_STRING(kiln_tool_text_subject_, kiln_tool_text_buf_, "",
                                "zoffset_kiln_tool_text", subjects_);
      UI_MANAGED_SUBJECT_STRING(kiln_next_text_subject_, kiln_next_text_buf_, "",
-@@ -178,6 +182,18 @@
+@@ -182,6 +186,18 @@ void ZOffsetCalibrationPanel::init_subjects() {
               [](lv_event_t*) { get_global_zoffset_cal_panel().handle_kiln_tool_step(1); }},
              {"on_zoffset_kiln_next_tool",
               [](lv_event_t*) { get_global_zoffset_cal_panel().handle_kiln_next_tool(); }},
@@ -693,7 +723,7 @@ diff --git a/src/ui/calibration/ui_panel_calibration_zoffset.cpp b/src/ui/calibr
          });
  
          s_callbacks_registered = true;
-@@ -211,6 +227,7 @@
+@@ -215,6 +231,7 @@ void ZOffsetCalibrationPanel::setup_widgets() {
  
      if (!run_in_progress()) {
          reset_result_texts();
@@ -701,7 +731,7 @@ diff --git a/src/ui/calibration/ui_panel_calibration_zoffset.cpp b/src/ui/calibr
          refresh_kiln_tool(true);
          query_kiln_heights();
      }
-@@ -1586,6 +1603,31 @@
+@@ -1599,6 +1616,31 @@ void ZOffsetCalibrationPanel::handle_kiln_next_tool() {
      start_calibration();
  }
  
@@ -734,6 +764,7 @@ diff --git a/src/ui/calibration/ui_panel_calibration_zoffset.cpp b/src/ui/calibr
      const int count = ToolState::instance().tool_count();
      if (count < 2 || kiln_tool_index_ < 0 || state_ != State::IDLE) {
 diff --git a/ui_xml/calibration_hub_overlay.xml b/ui_xml/calibration_hub_overlay.xml
+index 33d8213f..ea14c7b4 100644
 --- a/ui_xml/calibration_hub_overlay.xml
 +++ b/ui_xml/calibration_hub_overlay.xml
 @@ -100,7 +100,7 @@
@@ -746,6 +777,7 @@ diff --git a/ui_xml/calibration_hub_overlay.xml b/ui_xml/calibration_hub_overlay
                                step="vertical_artifact" glyph="M" label="Vertical artifact compensation"
                                callback="on_stepper_resonance_cal_clicked"/>
 diff --git a/ui_xml/calibration_zoffset_panel.xml b/ui_xml/calibration_zoffset_panel.xml
+index 888f5770..87fae325 100644
 --- a/ui_xml/calibration_zoffset_panel.xml
 +++ b/ui_xml/calibration_zoffset_panel.xml
 @@ -57,7 +57,7 @@
@@ -841,6 +873,7 @@ diff --git a/ui_xml/calibration_zoffset_panel.xml b/ui_xml/calibration_zoffset_p
        <!-- ================================================================== -->
        <lv_obj name="state_probing"
 diff --git a/ui_xml/controls_panel.xml b/ui_xml/controls_panel.xml
+index 880f3c57..bad9ede7 100644
 --- a/ui_xml/controls_panel.xml
 +++ b/ui_xml/controls_panel.xml
 @@ -493,7 +493,7 @@
@@ -854,6 +887,7 @@ diff --git a/ui_xml/controls_panel.xml b/ui_xml/controls_panel.xml
              </calib_tile>
 diff --git a/ui_xml/kiln_run_overlay.xml b/ui_xml/kiln_run_overlay.xml
 new file mode 100644
+index 00000000..f4f84f9c
 --- /dev/null
 +++ b/ui_xml/kiln_run_overlay.xml
 @@ -0,0 +1,78 @@

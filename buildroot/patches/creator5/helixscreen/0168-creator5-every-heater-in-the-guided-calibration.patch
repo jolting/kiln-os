@@ -20,17 +20,17 @@ Upstream-Status: Inappropriate [Kiln-specific]
  src/ui/calibration/ui_kiln_run_overlay.cpp        | 67 ++++++++++++++++++-----
  src/ui/wizard/ui_wizard_calibration.cpp           |  4 +-
  tests/unit/test_calibration_catalog.cpp           |  3 +-
- tests/unit/test_kiln_run_temperatures.cpp         | 19 +++++++
+ tests/unit/test_kiln_run_temperatures.cpp         | 25 +++++++++
  ui_xml/calibration_hub_overlay.xml                |  3 +
- 10 files changed, 116 insertions(+), 25 deletions(-)
+ 10 files changed, 122 insertions(+), 25 deletions(-)
 
 diff --git a/include/ui_calibration_hub_overlay.h b/include/ui_calibration_hub_overlay.h
-index 3e3b438..83b81fb 100644
+index d220107d..67c96139 100644
 --- a/include/ui_calibration_hub_overlay.h
 +++ b/include/ui_calibration_hub_overlay.h
-@@ -79,11 +79,11 @@ class CalibrationHubOverlay : public OverlayBase {
+@@ -78,11 +78,11 @@ class CalibrationHubOverlay : public OverlayBase {
+     /// Refreshes the tiles when the history changes under an open screen.
      ObserverGuard history_obs_;
- #if defined(HELIX_KILN_CREATOR5)
      /// Kiln's own guided runs, which no calibration step stands for: nozzle_xy and
 -    /// motor_ripple, shown where the printer's config has their macro.
 -    std::array<helix::Subject, 2> kiln_shown_{};
@@ -42,11 +42,11 @@ index 3e3b438..83b81fb 100644
 +    std::array<helix::Subject, 3> kiln_tone_{};
 +    std::array<helix::Subject, 3> kiln_status_{};
 +    char kiln_status_bufs_[3][kStatusLen]{};
- #endif
      helix::Subject banner_shown_{};
      helix::Subject banner_text_{};
+     char banner_text_buf_[kStatusLen]{};
 diff --git a/include/ui_kiln_run_overlay.h b/include/ui_kiln_run_overlay.h
-index ebf3307..a71e08b 100644
+index ebf33077..a71e08bf 100644
 --- a/include/ui_kiln_run_overlay.h
 +++ b/include/ui_kiln_run_overlay.h
 @@ -136,11 +136,19 @@ KilnRunOverlay& get_kiln_run_overlay();
@@ -71,7 +71,7 @@ index ebf3307..a71e08b 100644
  /// Registers the screen's callbacks. Startup, before XML.
  void init_kiln_run_handlers();
 diff --git a/src/printer/calibration_catalog.cpp b/src/printer/calibration_catalog.cpp
-index b09d769..abf44ec 100644
+index b09d769c..abf44ecc 100644
 --- a/src/printer/calibration_catalog.cpp
 +++ b/src/printer/calibration_catalog.cpp
 @@ -249,6 +249,9 @@ std::vector<StepInfo> applicable_steps(const CatalogInputs& in) {
@@ -85,10 +85,10 @@ index b09d769..abf44ec 100644
              s.tunes_bed = s.bed == BedTuning::Required;
          }
 diff --git a/src/ui/calibration/kiln_run_text.cpp b/src/ui/calibration/kiln_run_text.cpp
-index 4f62e04..c9d0805 100644
+index 576d1f90..6b951c7c 100644
 --- a/src/ui/calibration/kiln_run_text.cpp
 +++ b/src/ui/calibration/kiln_run_text.cpp
-@@ -341,6 +341,19 @@ constexpr const char* kTexts[] = {
+@@ -342,6 +342,19 @@ constexpr const char* kTexts[] = {
              "anything else on the bed), then start again"),
      TR_NOOP("TOOL_ALIGN_HEIGHT T{}: the touches differ by {} mm (at most {}): filament on "
              "the tip?"),
@@ -109,10 +109,10 @@ index 4f62e04..c9d0805 100644
  // clang-format on
  
 diff --git a/src/ui/calibration/ui_calibration_hub_overlay.cpp b/src/ui/calibration/ui_calibration_hub_overlay.cpp
-index 60a2f15..37a62fc 100644
+index 8a68d0c1..b6a51f6e 100644
 --- a/src/ui/calibration/ui_calibration_hub_overlay.cpp
 +++ b/src/ui/calibration/ui_calibration_hub_overlay.cpp
-@@ -48,13 +48,16 @@ struct KilnRunTile {
+@@ -43,13 +43,16 @@ struct KilnRunTile {
      const char* title;
      const char* detail;
  };
@@ -130,7 +130,7 @@ index 60a2f15..37a62fc 100644
  }};
  
  bool same_object(const std::string& name, const char* lower) {
-@@ -153,7 +156,7 @@ int calibration_steps_due([[maybe_unused]] bool optional) {
+@@ -146,7 +149,7 @@ int calibration_steps_due([[maybe_unused]] bool optional) {
      if (get_printer_state().get_discovery().kiln_bowl_ready()) {
          due += history.entry("z_offset") ? 0 : 1;
          if (optional) {
@@ -139,17 +139,17 @@ index 60a2f15..37a62fc 100644
                  due += history.entry(step) ? 0 : 1;
              }
          }
-@@ -276,7 +279,7 @@ void CalibrationHubOverlay::refresh() {
+@@ -263,7 +266,7 @@ void CalibrationHubOverlay::refresh() {
+ #endif
      int minutes = calibration::total_minutes(picked);
- #if defined(HELIX_KILN_CREATOR5)
      if (get_printer_state().get_discovery().kiln_bowl_ready()) {
 -        minutes += kKilnFirstMinutes;
 +        minutes += kiln_first_minutes();
      }
- #endif
      lv_subject_set_int(&banner_shown_, picked.empty() ? 0 : 1);
+     lv_subject_set_string(&banner_text_, guided_banner_text(due, minutes).c_str());
 diff --git a/src/ui/calibration/ui_kiln_run_overlay.cpp b/src/ui/calibration/ui_kiln_run_overlay.cpp
-index 3dd0351..f35b2d0 100644
+index 432fc875..899ee532 100644
 --- a/src/ui/calibration/ui_kiln_run_overlay.cpp
 +++ b/src/ui/calibration/ui_kiln_run_overlay.cpp
 @@ -7,6 +7,8 @@
@@ -299,10 +299,10 @@ index 3dd0351..f35b2d0 100644
      });
      run.start("KILN_NOZZLE_BOWL", lv_tr("Nozzle heights"));
 diff --git a/src/ui/wizard/ui_wizard_calibration.cpp b/src/ui/wizard/ui_wizard_calibration.cpp
-index 0729b21..a88a100 100644
+index 187a6fd5..3c3c1308 100644
 --- a/src/ui/wizard/ui_wizard_calibration.cpp
 +++ b/src/ui/wizard/ui_wizard_calibration.cpp
-@@ -67,9 +67,9 @@ void WizardCalibrationStep::init_subjects() {
+@@ -62,9 +62,9 @@ void WizardCalibrationStep::init_subjects() {
      }
      if (nozzle_bowl()) {
          // Before the others: the docks and the bowl, then the motors' ripple
@@ -315,7 +315,7 @@ index 0729b21..a88a100 100644
              fmt::runtime(lv_tr("Check that all four toolheads are installed and on their docks. "
                                 "About {} min. You help at the start: the screen shows every step.")),
 diff --git a/tests/unit/test_calibration_catalog.cpp b/tests/unit/test_calibration_catalog.cpp
-index 6384da0..3696c44 100644
+index 6384da00..3696c440 100644
 --- a/tests/unit/test_calibration_catalog.cpp
 +++ b/tests/unit/test_calibration_catalog.cpp
 @@ -490,7 +490,8 @@ TEST_CASE("the Calibration screen lists its tiles in the catalog's run order",
@@ -329,10 +329,10 @@ index 6384da0..3696c44 100644
                  tiles.end());
      const auto& ids = all_step_ids();
 diff --git a/tests/unit/test_kiln_run_temperatures.cpp b/tests/unit/test_kiln_run_temperatures.cpp
-index e5ec75e..77fb8bb 100644
+index e5ec75ed..3771162b 100644
 --- a/tests/unit/test_kiln_run_temperatures.cpp
 +++ b/tests/unit/test_kiln_run_temperatures.cpp
-@@ -30,3 +30,22 @@ TEST_CASE("only a run that measures dates the Calibration page", "[kiln_run]") {
+@@ -30,3 +30,28 @@ TEST_CASE("only a run that measures dates the Calibration page", "[kiln_run]") {
      CHECK_FALSE(kiln_run_measures("KILN_NOZZLE_CLEAN"));
      CHECK_FALSE(kiln_run_measures("KILN_CHANGE_FILAMENT T=2"));
  }
@@ -355,8 +355,14 @@ index e5ec75e..77fb8bb 100644
 +    CHECK(kiln_run_saved("KILN_NOZZLE_CLEAN", "T0, T1 cleaned").empty());
 +    CHECK(kiln_run_saved("KILN_CHANGE_FILAMENT T=0", "T0: PLA loaded").empty());
 +}
++
++TEST_CASE("A temperature with a decimal is rounded in the display's unit", "[kiln_run]") {
++    CHECK(temperatures_in_display_unit("nozzle at 12.3 C").find("12.3") == std::string::npos);
++    CHECK(temperatures_in_display_unit("nozzle at 12.3 C").find("12") != std::string::npos);
++    CHECK(temperatures_in_display_unit("200.0 of 210.4 C").find('.') == std::string::npos);
++}
 diff --git a/ui_xml/calibration_hub_overlay.xml b/ui_xml/calibration_hub_overlay.xml
-index 56db4b2..d682839 100644
+index 56db4b29..d6828392 100644
 --- a/ui_xml/calibration_hub_overlay.xml
 +++ b/ui_xml/calibration_hub_overlay.xml
 @@ -107,6 +107,9 @@

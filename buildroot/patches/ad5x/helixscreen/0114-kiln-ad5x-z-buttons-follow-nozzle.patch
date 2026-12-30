@@ -12,7 +12,7 @@ and components/z_adjust_buttons.xml shows "Raise bed" (arrow_expand_up,
 size (tune_z_offset.xml, label_hidden_cond "ui_breakpoint ge 0"), so the
 user sees an up arrow that brings the nozzle closer (issue #108).
 
-On HELIX_KILN_AD5X builds the row's default is Nozzle: Raise nozzle (+Z)
+On the AD5X the row's default is Nozzle: Raise nozzle (+Z)
 on top in Print Tune, the Z offset calibration and the power-loss resume
 wizard, and the Motion screen's Z keys move the Print Head (up is +Z), as
 Kiln OS 1.0 behaved (its patch 0061, dropped with 1.2). It is only the
@@ -23,73 +23,118 @@ The test mirror's row follows the build, and a test pins the default
 when the key is absent and that a stored Bed or Auto stays.
 
 ---
+ include/settings_manager.h            |  3 +++
+ src/settings/settings_manager.cpp     | 18 ++++++++++++++++--
+ tests/unit/test_persisted_setting.cpp | 35 +++++++++++++++++++++++++++++++++--
+ 3 files changed, 52 insertions(+), 4 deletions(-)
 
+diff --git a/include/settings_manager.h b/include/settings_manager.h
+index ddc647c8..210b7cc4 100644
+--- a/include/settings_manager.h
++++ b/include/settings_manager.h
+@@ -1207,6 +1207,9 @@ class SettingsManager {
+     // Subject manager for RAII cleanup
+     SubjectManager subjects_;
+ 
++    /// Defaults that depend on what the printer is (kiln_device.h).
++    void show_printer_defaults();
++
+     enum class Key : uint8_t {
+         ZMovementStyle,
+         EnclosureStyle,
 diff --git a/src/settings/settings_manager.cpp b/src/settings/settings_manager.cpp
-index 582e502325..ac0c106ffd 100644
+index 582e5023..5f0f4822 100644
 --- a/src/settings/settings_manager.cpp
 +++ b/src/settings/settings_manager.cpp
-@@ -69,12 +69,24 @@ float jog_distance_default(helix::JogMode mode, bool outer) {
- }
- } // namespace
+@@ -3,6 +3,7 @@
  
-+// Z Buttons Move: Auto, which follows the kinematics, except on the Kiln OS
-+// AD5X build (HELIX_KILN_AD5X, set in buildroot/package/helixscreen/helixscreen.mk).
-+// The AD5X's bed moves in Z, so Auto shows Raise bed / Lower bed, and where
-+// the labels are hidden its up arrow brings the nozzle closer. Nozzle puts
-+// Raise nozzle (+Z) on top, as Kiln OS 1.0 did. Only the default: a choice
-+// stored in settings.json, Bed or Auto included, is kept.
-+#if defined(HELIX_KILN_AD5X)
-+static constexpr int kZMovementStyleDefault = static_cast<int>(ZMovementStyle::NOZZLE_MOVES);
-+#else
-+static constexpr int kZMovementStyleDefault = static_cast<int>(ZMovementStyle::AUTO);
-+#endif
-+
- using settings::Scope;
+ #include "settings_manager.h"
+ 
++#include "kiln_device.h"
+ #include "ams_backend.h"
+ #include "ams_state.h"
+ #include "app_globals.h"
+@@ -73,8 +74,8 @@ using settings::Scope;
  // Row order is SettingsManager::Key. PerPrinter rows follow the active printer.
  static constexpr settings::PersistedSetting SETTINGS[] = {
      // 0=Auto, 1=Bed Moves, 2=Nozzle Moves
 -    {"settings_z_movement_style", "z_movement_style", Scope::PerPrinter, false, 0, 0, 2,
 -     "z_movement_style"},
 +    {"settings_z_movement_style", "z_movement_style", Scope::PerPrinter, false,
-+     kZMovementStyleDefault, 0, 2, "z_movement_style"},
++     0, 0, 2, "z_movement_style"},
      // bed_drying::EnclosureStyle: 0=Auto, 1=Enclosed, 2=Open
      {"settings_enclosure_style", "enclosure_style", Scope::PerPrinter, false, 0, 0, 2,
       "enclosure_style"},
+@@ -235,6 +236,17 @@ SettingsManager::SettingsManager() : settings_(SETTINGS) {
+     spdlog::trace("[SettingsManager] Constructor");
+ }
+ 
++void SettingsManager::show_printer_defaults() {
++    // Z Buttons Move: Auto follows the kinematics. The AD5X's bed moves in Z, so
++    // Auto shows Raise bed / Lower bed there, and where the labels are hidden its
++    // up arrow brings the nozzle closer. On Kiln OS's AD5X the default is Nozzle:
++    // Raise nozzle (+Z) on top, as Kiln OS 1.0 did. A choice stored in
++    // settings.json, Bed or Auto included, is kept.
++    if (kiln::device_id() == "ad5x" && !settings_.stored(Key::ZMovementStyle)) {
++        settings_.show_default(Key::ZMovementStyle, static_cast<int>(ZMovementStyle::NOZZLE_MOVES));
++    }
++}
++
+ void SettingsManager::init_subjects() {
+     if (subjects_initialized_) {
+         spdlog::debug("[SettingsManager] Subjects already initialized, skipping");
+@@ -254,6 +266,7 @@ void SettingsManager::init_subjects() {
+     MaterialSettingsManager::instance().init();
+ 
+     settings_.init(subjects_);
++    show_printer_defaults();
+     UI_MANAGED_SUBJECT_STRING(toolhead_style_options_subject_, toolhead_style_options_buf_,
+                               get_toolhead_style_options().c_str(),
+                               "settings_toolhead_style_options", subjects_);
+@@ -368,6 +381,7 @@ void SettingsManager::reload_from_config() {
+         return;
+     }
+     settings_.reload();
++    show_printer_defaults();
+     sync_tool_number_style_mirror();
+     resolve_lane_numbering();
+     load_jog_distances();
 diff --git a/tests/unit/test_persisted_setting.cpp b/tests/unit/test_persisted_setting.cpp
-index 736dd33174..5e1b7ebe56 100644
+index 06678465..0f23a186 100644
 --- a/tests/unit/test_persisted_setting.cpp
 +++ b/tests/unit/test_persisted_setting.cpp
-@@ -263,8 +263,14 @@ const std::vector<Row>& rows() {
+@@ -8,6 +8,7 @@
+ // report a change to telemetry.
+ 
+ #include "../../include/settings_manager.h"
++#include "on_kiln_printer.h"
+ #include "../lvgl_test_fixture.h"
+ #include "../test_helpers/config_test_access.h"
+ #include "../test_helpers/sample_checks.h"
+@@ -267,8 +268,8 @@ const std::vector<Row>& rows() {
           GET(sys().get_advanced_settings), SUBJ(sys().subject_advanced_settings)},
  
          // SettingsManager
 -        {"settings_z_movement_style", Mgr::Settings, true, "z_movement_style", false, 0, 0, 2,
 -         "z_movement_style", true,
-+        // Kiln OS AD5X: Nozzle (2) when settings.json has no choice
-+        {"settings_z_movement_style", Mgr::Settings, true, "z_movement_style", false,
-+#if defined(HELIX_KILN_AD5X)
-+         2,
-+#else
-+         0,
-+#endif
++        {"settings_z_movement_style", Mgr::Settings, true, "z_movement_style", false, 0,
 +         0, 2, "z_movement_style", true,
           [](int v) { sm().set_z_movement_style(static_cast<ZMovementStyle>(v)); },
           GET(sm().get_z_movement_style), SUBJ(sm().subject_z_movement_style)},
          {"settings_enclosure_style", Mgr::Settings, true, "enclosure_style", false, 0, 0, 2,
-@@ -549,6 +555,37 @@ TEST_CASE_METHOD(LVGLTestFixture, "Persisted settings: default when the key is a
+@@ -553,6 +554,36 @@ TEST_CASE_METHOD(LVGLTestFixture, "Persisted settings: default when the key is a
      }
  }
  
-+// Kiln OS (issue #108): on the AD5X build the Z buttons follow the nozzle
++// Kiln OS (issue #108): on the AD5X the Z buttons follow the nozzle
 +// until someone chooses; a stored choice, Bed or Auto, stays as it is.
 +TEST_CASE_METHOD(LVGLTestFixture,
 +                 "Persisted settings: Z Buttons Move defaults to Nozzle on Kiln OS, a choice stays",
 +                 "[persisted_setting][z_movement_style]") {
-+#if defined(HELIX_KILN_AD5X)
-+    constexpr auto expected_default = ZMovementStyle::NOZZLE_MOVES;
-+#else
-+    constexpr auto expected_default = ZMovementStyle::AUTO;
-+#endif
++    const char* printer = GENERATE(helix::test::kAd5x, helix::test::kCreator5);
++    const helix::test::OnKilnPrinter on(printer);
++    const auto expected_default =
++        printer == helix::test::kAd5x ? ZMovementStyle::NOZZLE_MOVES : ZMovementStyle::AUTO;
 +    init_all();
 +    const std::string path = Config::get_instance()->df() + "z_movement_style";
 +

@@ -21,14 +21,14 @@ Upstream-Status: Inappropriate [Kiln-specific]
  include/kiln_run_text.h                    |  45 +++
  include/ui_kiln_run_overlay.h              |   5 +-
  src/application/gcode_response_routing.cpp |   3 +-
- src/ui/calibration/kiln_run_text.cpp       | 475 +++++++++++++++++++++++++++++
+ src/ui/calibration/kiln_run_text.cpp       | 478 +++++++++++++++++++++++++++++
  src/ui/calibration/ui_kiln_run_overlay.cpp |  15 +-
- tests/unit/test_kiln_run_text.cpp          |  77 +++++
- 6 files changed, 611 insertions(+), 9 deletions(-)
+ tests/unit/test_kiln_run_text.cpp          |  90 ++++++
+ 6 files changed, 627 insertions(+), 9 deletions(-)
 
 diff --git a/include/kiln_run_text.h b/include/kiln_run_text.h
 new file mode 100644
-index 0000000..3e03ddb
+index 00000000..3e03ddb9
 --- /dev/null
 +++ b/include/kiln_run_text.h
 @@ -0,0 +1,45 @@
@@ -78,7 +78,7 @@ index 0000000..3e03ddb
 +
 +} // namespace helix::ui
 diff --git a/include/ui_kiln_run_overlay.h b/include/ui_kiln_run_overlay.h
-index da0a9d4..ebf3307 100644
+index da0a9d45..ebf33077 100644
 --- a/include/ui_kiln_run_overlay.h
 +++ b/include/ui_kiln_run_overlay.h
 @@ -107,8 +107,9 @@ class KilnRunOverlay : public OverlayBase {
@@ -94,7 +94,7 @@ index da0a9d4..ebf3307 100644
      std::deque<std::string> names_;
      helix::Subject title_;
 diff --git a/src/application/gcode_response_routing.cpp b/src/application/gcode_response_routing.cpp
-index 83303a8..6546e26 100644
+index 83303a87..6546e26d 100644
 --- a/src/application/gcode_response_routing.cpp
 +++ b/src/application/gcode_response_routing.cpp
 @@ -20,6 +20,7 @@
@@ -116,13 +116,14 @@ index 83303a8..6546e26 100644
          helix::request_display_wake();
 diff --git a/src/ui/calibration/kiln_run_text.cpp b/src/ui/calibration/kiln_run_text.cpp
 new file mode 100644
-index 0000000..4f62e04
+index 00000000..576d1f90
 --- /dev/null
 +++ b/src/ui/calibration/kiln_run_text.cpp
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,478 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "kiln_run_text.h"
 +
++#include "kiln_device.h"
 +#include "ui_kiln_run_overlay.h"
 +
 +#include "action_prompt_manager.h"
@@ -578,7 +579,9 @@ index 0000000..4f62e04
 +                               [&b](const char* c) { return b.gcode.rfind(c, 0) == 0; });
 +        });
 +    PromptData out = data;
-+    if (!ours) {
++    // The AD5X's setup has prompts with the same commands and no texts here: half
++    // of one translated is worse than none
++    if (!ours || !kiln::has("tool.multi")) {
 +        return out;
 +    }
 +    out.title = kiln_run_text(out.title);
@@ -596,7 +599,7 @@ index 0000000..4f62e04
 +
 +} // namespace helix::ui
 diff --git a/src/ui/calibration/ui_kiln_run_overlay.cpp b/src/ui/calibration/ui_kiln_run_overlay.cpp
-index 7f764d7..3dd0351 100644
+index 4f19c81e..432fc875 100644
 --- a/src/ui/calibration/ui_kiln_run_overlay.cpp
 +++ b/src/ui/calibration/ui_kiln_run_overlay.cpp
 @@ -13,6 +13,7 @@
@@ -664,13 +667,14 @@ index 7f764d7..3dd0351 100644
          set_text(button_text_[i], answers[i]->label);
 diff --git a/tests/unit/test_kiln_run_text.cpp b/tests/unit/test_kiln_run_text.cpp
 new file mode 100644
-index 0000000..1d7763c
+index 00000000..a8e3c71d
 --- /dev/null
 +++ b/tests/unit/test_kiln_run_text.cpp
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,90 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
 +#include "action_prompt_manager.h"
++#include "on_kiln_printer.h"
 +#include "kiln_run_text.h"
 +
 +#include <map>
@@ -738,10 +742,22 @@ index 0000000..1d7763c
 +}
 +
 +TEST_CASE("only Kiln's own prompts are translated", "[kiln_run]") {
++    // (the guided runs are the tool changers')
++    const helix::test::OnKilnPrinter on(helix::test::kCreator5);
 +    helix::PromptData data;
 +    data.title = "Start";
 +    data.buttons.push_back({"240 C", "MY_MACRO", "", "", false, -1});
 +    CHECK(helix::ui::kiln_prompt_translated(data).buttons[0].label == "240 C");
 +    data.buttons[0].gcode = "SETUP_WIZARD_STEP ACTION=answer ANSWER=ok";
 +    CHECK(helix::ui::kiln_prompt_translated(data).buttons[0].label != "240 C");
++}
++
++TEST_CASE("the AD5X's own setup prompts stay as they are", "[kiln_run]") {
++    helix::PromptData data;
++    data.title = "Nozzle size";
++    data.buttons.push_back({});
++    data.buttons.back().label = "240 C";
++    data.buttons.back().gcode = "SETUP_WIZARD_STEP ACTION=abort";
++    const helix::test::OnKilnPrinter on(helix::test::kAd5x);
++    CHECK(helix::ui::kiln_prompt_translated(data).buttons[0].label == "240 C");
 +}

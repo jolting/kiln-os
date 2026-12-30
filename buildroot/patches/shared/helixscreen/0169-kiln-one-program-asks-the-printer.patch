@@ -1,0 +1,506 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hunter Laux <hunterlaux@gmail.com>
+Date: Wed, 30 Dec 2026 12:00:00 -0700
+Subject: [PATCH] Kiln OS: one program that asks the printer what it has
+
+HelixScreen was built once per printer (HELIX_KILN_AD5X, HELIX_KILN_CREATOR5).
+Now every printer runs the same program, with every printer's patches in it,
+and what only some of them need is asked at run time:
+
+- Klipper, where it can answer (an object, a macro).
+- The printer's description, /etc/kiln/device.json, which Kiln OS makes from
+  its device.toml: helix::kiln::has(), param() and device_id()
+  (kiln_device.h). device_id() is for what no feature stands for.
+
+With a description that is missing or broken, the printer is the one
+os-release's VERSION_CODENAME names, with what the program itself knows of it
+(kKnownPrinters), and the log says so as an error. A printer that isn't known
+there either, or not Kiln OS: HelixScreen is as upstream's.
+
+A page that is another one on some printers is in ui_xml/variants/<what the
+printer has>/ under its own name, and takes the common one's place there.
+
+The splash and the watchdog use the display and touch code, so they link it
+too. tools/test_screen_features.py (Kiln OS) checks that the names asked for
+exist, that kKnownPrinters agrees with every device.toml, and that no switch
+per printer comes back.
+
+Upstream-Status: Inappropriate [Kiln-specific]
+---
+ include/kiln_device.h                |  57 +++++++++++
+ mk/splash.mk                         |   6 ++
+ mk/watchdog.mk                       |   6 ++
+ src/application/xml_hot_reloader.cpp |  10 ++
+ src/platform/kiln_device.cpp         | 177 +++++++++++++++++++++++++++++++++++
+ src/xml_registration.cpp             |   3 +-
+ tests/unit/on_kiln_printer.h         |  34 +++++++
+ tests/unit/test_kiln_device.cpp      |  78 +++++++++++++++
+ 8 files changed, 370 insertions(+), 1 deletion(-)
+
+diff --git a/include/kiln_device.h b/include/kiln_device.h
+new file mode 100644
+index 00000000..8992ac2c
+--- /dev/null
++++ b/include/kiln_device.h
+@@ -0,0 +1,57 @@
++// Copyright (C) 2026 356C LLC
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include <optional>
++#include <string>
++
++namespace helix::kiln {
++
++/**
++ * @brief What the printer says it is and has: Kiln OS's /etc/kiln/device.json
++ *
++ * One program serves every printer. A page that only some of them need asks
++ * here, or asks Klipper (an object, a macro), never which image it was built
++ * for. Kiln OS makes the file from the printer's device.toml; the names are
++ * klipper/common/features.toml's (docs/devices.md there).
++ *
++ * Read once, at the first question. With no file, or a broken one, the printer
++ * is the one os-release's VERSION_CODENAME names, with what this program itself
++ * knows of it (kKnownPrinters in kiln_device.cpp), and the log says so as an
++ * error. A printer that isn't known there either, or not Kiln OS: nothing is
++ * there, and pages stay as HelixScreen has them. A name this program doesn't know is never asked for;
++ * one the file doesn't have reads as "not there".
++ */
++
++/// The printer's id ("ad5x", "creator5"), empty when it isn't known. Ask has() first:
++/// this is for what no feature stands for
++const std::string& device_id();
++
++/// The feature is there. One that is only found at start ("runtime") is not
++/// counted: Moonraker's kiln_os knows those
++bool has(const std::string& feature);
++
++/// A feature's parameter as text ("alignment_bowl", "4", "true"), empty
++/// without it
++std::string param(const std::string& feature, const std::string& name);
++
++/// For tests: the text of both files in their place ("" for a file that isn't
++/// there), std::nullopt for the real ones
++void set_device_json_for_test(const std::optional<std::string>& json,
++                              const std::string& os_release = {});
++
++/**
++ * @brief The file a page or component is made from on this printer
++ *
++ * A page some printers have in a version of their own: ui_xml/variants/<what the
++ * printer has>/<name>.xml takes the place of the common one, under its name
++ * @p filename and the answer are relative to ui_xml/.
++ */
++std::string xml_file_for_printer(const std::string& filename);
++
++/// @p filename (relative to ui_xml/) is the one this printer's page is made
++/// from, not another printer's of the same name
++bool xml_file_is_printers(const std::string& filename);
++
++} // namespace helix::kiln
+diff --git a/mk/splash.mk b/mk/splash.mk
+index 7f2751e3..43b34a14 100644
+--- a/mk/splash.mk
++++ b/mk/splash.mk
+@@ -97,6 +97,7 @@ SPLASH_EXTRA_OBJS := \
+     $(BUILD_DIR)/splash/log_redact.o \
+     $(BUILD_DIR)/splash/platform_info.o \
+     $(BUILD_DIR)/splash/board_identity.o \
++    $(BUILD_DIR)/splash/kiln_device.o \
+     $(BUILD_DIR)/splash/json_utils.o \
+     $(BUILD_DIR)/splash/display_metrics.o \
+     $(BUILD_DIR)/splash/platform_table.o \
+@@ -208,6 +209,11 @@ $(BUILD_DIR)/splash/board_identity.o: src/platform/board_identity.cpp $(LIBHV_LI
+ 	@echo "[CXX] $< (splash)"
+ 	$(Q)$(CXX) $(SPLASH_CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+ 
++# config.cpp and the display backends ask what the printer is (Kiln OS)
++$(BUILD_DIR)/splash/kiln_device.o: src/platform/kiln_device.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/splash
++	@echo "[CXX] $< (splash)"
++	$(Q)$(CXX) $(SPLASH_CXXFLAGS) $(DEPFLAGS) -c $< -o $@
++
+ # board_identity.cpp reads release_info.json through json_util, whose lookups
+ # are compiled once in json_utils.cpp, so it links with every binary that does.
+ $(BUILD_DIR)/splash/json_utils.o: src/core/json_utils.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/splash
+diff --git a/mk/watchdog.mk b/mk/watchdog.mk
+index 7b4f44a3..71259c81 100644
+--- a/mk/watchdog.mk
++++ b/mk/watchdog.mk
+@@ -108,6 +108,7 @@ WATCHDOG_EXTRA_OBJS := $(BUILD_DIR)/watchdog/config.o \
+                        $(BUILD_DIR)/watchdog/log_redact.o \
+                        $(BUILD_DIR)/watchdog/platform_info.o \
+                        $(BUILD_DIR)/watchdog/board_identity.o \
++                       $(BUILD_DIR)/watchdog/kiln_device.o \
+                        $(BUILD_DIR)/watchdog/json_utils.o \
+                        $(BUILD_DIR)/watchdog/install_root_cwd.o \
+                        $(BUILD_DIR)/watchdog/display_metrics.o \
+@@ -265,6 +266,11 @@ $(BUILD_DIR)/watchdog/board_identity.o: src/platform/board_identity.cpp $(LIBHV_
+ 	@echo "[CXX] $< (watchdog)"
+ 	$(Q)$(CXX) $(WATCHDOG_CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+ 
++# config.cpp and the display backends ask what the printer is (Kiln OS)
++$(BUILD_DIR)/watchdog/kiln_device.o: src/platform/kiln_device.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/watchdog
++	@echo "[CXX] $< (watchdog)"
++	$(Q)$(CXX) $(WATCHDOG_CXXFLAGS) $(DEPFLAGS) -c $< -o $@
++
+ # board_identity.cpp reads release_info.json through json_util, whose lookups
+ # are compiled once in json_utils.cpp, so it links with every binary that does.
+ $(BUILD_DIR)/watchdog/json_utils.o: src/core/json_utils.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/watchdog
+diff --git a/src/application/xml_hot_reloader.cpp b/src/application/xml_hot_reloader.cpp
+index 4a53fd1e..b9dd2a01 100644
+--- a/src/application/xml_hot_reloader.cpp
++++ b/src/application/xml_hot_reloader.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "core/update_queue.h"
+ #include "helix_thread.h"
++#include "kiln_device.h"
+ #include "xml_registration.h"
+ 
+ #include <spdlog/spdlog.h>
+@@ -279,6 +280,15 @@ void XmlHotReloader::scan_and_reload() {
+         auto comp_name = component_name_from_path(fs::path(abs_path));
+         auto lvgl_path = file_to_lvgl_path_[abs_path];
+ 
++        // Another printer's version of the page, or the common one where this
++        // printer has its own (Kiln OS)
++        const auto in_ui_xml = lvgl_path.rfind("ui_xml/");
++        if (in_ui_xml != std::string::npos &&
++            !kiln::xml_file_is_printers(lvgl_path.substr(in_ui_xml + 7))) {
++            cached_mtime = current_mtime;
++            continue;
++        }
++
+         // A fresh registration from the file alone would lose what C++ pushed
+         // into the scope (globals: the theme constants).
+         if (helix::is_xml_component_cpp_extended(comp_name)) {
+diff --git a/src/platform/kiln_device.cpp b/src/platform/kiln_device.cpp
+new file mode 100644
+index 00000000..22c92bd6
+--- /dev/null
++++ b/src/platform/kiln_device.cpp
+@@ -0,0 +1,177 @@
++// Copyright (C) 2026 356C LLC
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#include "kiln_device.h"
++
++#include "core/data_root_resolver.h"
++#include "helix_fs.h"
++
++#include <spdlog/spdlog.h>
++
++#include <fstream>
++#include <map>
++#include <mutex>
++#include <set>
++#include <sstream>
++
++#include "hv/json.hpp"
++
++namespace helix::kiln {
++namespace {
++
++constexpr const char* kDeviceFile = "/etc/kiln/device.json";
++constexpr const char* kOsRelease = "/etc/os-release";
++
++// What the screen asks of each printer, by os-release's VERSION_CODENAME: only
++// for a device.json that is missing or broken, so the printer keeps its touch
++// fixes and pages. Kiln OS's tools/test_screen_features.py checks it against
++// each printer's device.toml. kiln-model names a Creator 5 Pro as such.
++constexpr const char* kKnownPrinters[][2] = {
++    {"AD5X", R"({"id": "ad5x", "features": {"filament.ifs": true, "tool.multi": false}})"},
++    {"Creator5", R"({"id": "creator5", "features": {"filament.ifs": false, "tool.multi": true},
++        "feature_params": {"tool.multi": {"nozzle_height": "alignment_bowl"}}})"},
++    {"Creator5Pro", R"({"id": "creator5", "features": {"filament.ifs": false, "tool.multi": true},
++        "feature_params": {"tool.multi": {"nozzle_height": "alignment_bowl"}}})"},
++};
++
++struct Device {
++    std::string id;
++    std::set<std::string> features;
++    std::map<std::string, std::string> params; // "feature name"
++};
++
++/// std::nullopt for a text that is no description: not JSON, no id, no features
++std::optional<Device> parse(const std::string& text) {
++    Device d;
++    const auto j = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false);
++    if (!j.is_object()) {
++        return std::nullopt;
++    }
++    if (const auto id = j.find("id"); id != j.end() && id->is_string()) {
++        d.id = id->get<std::string>();
++    }
++    if (const auto f = j.find("features"); f != j.end() && f->is_object()) {
++        for (const auto& [name, there] : f->items()) {
++            if (there.is_boolean() && there.get<bool>()) {
++                d.features.insert(name);
++            }
++        }
++    }
++    if (const auto p = j.find("feature_params"); p != j.end() && p->is_object()) {
++        for (const auto& [name, values] : p->items()) {
++            if (!values.is_object()) {
++                continue;
++            }
++            for (const auto& [key, v] : values.items()) {
++                d.params[name + " " + key] = v.is_string() ? v.get<std::string>() : v.dump();
++            }
++        }
++    }
++    const auto f = j.find("features");
++    if (d.id.empty() || f == j.end() || !f->is_object()) {
++        return std::nullopt;
++    }
++    return d;
++}
++
++/// os-release's VERSION_CODENAME without its quotes, "" without one
++std::string codename(const std::string& os_release) {
++    constexpr const char* kKey = "VERSION_CODENAME=";
++    std::istringstream lines(os_release);
++    std::string line;
++    std::string name;
++    while (std::getline(lines, line)) {
++        if (line.rfind(kKey, 0) == 0) {
++            name = line.substr(std::string(kKey).size());
++        }
++    }
++    const size_t first = name.find_first_not_of("\"' \t\r");
++    if (first == std::string::npos) {
++        return {};
++    }
++    return name.substr(first, name.find_last_not_of("\"' \t\r") - first + 1);
++}
++
++/// The printer from the description, else from os-release
++Device identify(const std::string& json, const std::string& os_release) {
++    if (auto described = parse(json)) {
++        spdlog::info("[KilnDevice] {}", described->id);
++        return *described;
++    }
++    const char* what = json.empty() ? "is missing or empty" : "is broken";
++    const std::string name = codename(os_release);
++    for (const auto& [known, text] : kKnownPrinters) {
++        if (name == known) {
++            spdlog::error("[KilnDevice] {} {}: going by {}'s {}", kDeviceFile, what, kOsRelease,
++                          name);
++            return parse(text).value_or(Device{});
++        }
++    }
++    if (json.empty()) {
++        spdlog::info("[KilnDevice] no description"); // not Kiln OS
++    } else {
++        spdlog::error("[KilnDevice] {} {}, and {} names no printer known here ('{}')", kDeviceFile,
++                      what, kOsRelease, name);
++    }
++    return Device{};
++}
++
++std::string read_file(const char* path) {
++    std::ifstream in(path);
++    std::stringstream text;
++    text << in.rdbuf();
++    return in ? text.str() : std::string();
++}
++
++std::mutex s_mutex;
++std::optional<Device> s_device;
++
++const Device& device() {
++    const std::lock_guard<std::mutex> lock(s_mutex);
++    if (!s_device) {
++        s_device = identify(read_file(kDeviceFile), read_file(kOsRelease));
++    }
++    return *s_device;
++}
++
++} // namespace
++
++const std::string& device_id() {
++    return device().id;
++}
++
++bool has(const std::string& feature) {
++    return device().features.count(feature) != 0;
++}
++
++std::string param(const std::string& feature, const std::string& name) {
++    const auto& params = device().params;
++    const auto it = params.find(feature + " " + name);
++    return it == params.end() ? std::string() : it->second;
++}
++
++void set_device_json_for_test(const std::optional<std::string>& json,
++                              const std::string& os_release) {
++    const std::lock_guard<std::mutex> lock(s_mutex);
++    s_device = json ? std::optional<Device>(identify(*json, os_release)) : std::nullopt;
++}
++
++std::string xml_file_for_printer(const std::string& filename) {
++    const size_t slash = filename.rfind('/');
++    const std::string name = slash == std::string::npos ? filename : filename.substr(slash + 1);
++    if (has("filament.ifs")) {
++        const std::string own = "variants/ifs/" + name;
++        if (helix::fs::exists(helix::asset_path("ui_xml/" + own))) {
++            return own;
++        }
++    }
++    return filename;
++}
++
++bool xml_file_is_printers(const std::string& filename) {
++    const std::string name = filename.substr(filename.rfind('/') + 1);
++    return filename.rfind("variants/", 0) == 0 ? xml_file_for_printer(name) == filename
++                                               : xml_file_for_printer(filename) == filename;
++}
++
++} // namespace helix::kiln
+diff --git a/src/xml_registration.cpp b/src/xml_registration.cpp
+index c30c9157..af580c9a 100644
+--- a/src/xml_registration.cpp
++++ b/src/xml_registration.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "xml_registration.h"
+ 
++#include "kiln_device.h"
+ #include "ui_ams_current_tool.h"
+ #include "ui_ams_device_operations_overlay.h"
+ #include "ui_ams_device_section_detail_overlay.h"
+@@ -205,7 +206,7 @@ static void on_setting_info_clicked(lv_event_t* e) {
+ }
+ 
+ static bool register_xml(const char* filename) {
+-    std::string path = "A:" + helix::asset_path(std::string("ui_xml/") + filename);
++    std::string path = "A:" + helix::asset_path("ui_xml/" + helix::kiln::xml_file_for_printer(filename));
+     const bool ok = lv_xml_register_component_from_file(path.c_str()) == LV_RESULT_OK;
+     if (!ok) {
+         spdlog::error("[XML Registration] Failed to register: {}", path);
+diff --git a/tests/unit/on_kiln_printer.h b/tests/unit/on_kiln_printer.h
+new file mode 100644
+index 00000000..b406d81f
+--- /dev/null
++++ b/tests/unit/on_kiln_printer.h
+@@ -0,0 +1,34 @@
++// Copyright (C) 2026 356C LLC
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include "kiln_device.h"
++
++#include <optional>
++#include <string>
++
++namespace helix::test {
++
++/// Kiln OS's printers as their /etc/kiln/device.json has them, what the screen asks for
++inline constexpr const char* kAd5x = R"({"id": "ad5x",
++  "features": {"filament.ifs": true, "filament.lanes": true, "tool.multi": false},
++  "feature_params": {"filament.lanes": {"count": 4}}})";
++inline constexpr const char* kCreator5 = R"({"id": "creator5",
++  "features": {"filament.ifs": false, "filament.lanes": true, "tool.multi": true, "chamber.door": "runtime"},
++  "feature_params": {"tool.multi": {"count": 4, "kind": "docked_head", "idle_heating": true,
++    "xy_alignment": "alignment_bowl", "nozzle_height": "alignment_bowl"}}})";
++
++/// This printer until the end of the scope
++struct OnKilnPrinter {
++    explicit OnKilnPrinter(const char* json) {
++        kiln::set_device_json_for_test(std::string(json));
++    }
++    ~OnKilnPrinter() {
++        kiln::set_device_json_for_test(std::nullopt);
++    }
++    OnKilnPrinter(const OnKilnPrinter&) = delete;
++    OnKilnPrinter& operator=(const OnKilnPrinter&) = delete;
++};
++
++} // namespace helix::test
+diff --git a/tests/unit/test_kiln_device.cpp b/tests/unit/test_kiln_device.cpp
+new file mode 100644
+index 00000000..f58735b9
+--- /dev/null
++++ b/tests/unit/test_kiln_device.cpp
+@@ -0,0 +1,78 @@
++// Copyright (C) 2026 356C LLC
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++/**
++ * @file test_kiln_device.cpp
++ * @brief One program for every Kiln OS printer: what it is told
++ */
++
++#include "kiln_device.h"
++#include "on_kiln_printer.h"
++
++#include "../catch_amalgamated.hpp"
++
++using helix::test::kAd5x;
++using helix::test::kCreator5;
++using helix::test::OnKilnPrinter;
++
++TEST_CASE("kiln_device: what the printer says", "[kiln_device]") {
++    const OnKilnPrinter on(kCreator5);
++    CHECK(helix::kiln::device_id() == "creator5");
++    CHECK(helix::kiln::has("tool.multi"));
++    CHECK_FALSE(helix::kiln::has("filament.ifs"));
++    CHECK(helix::kiln::param("tool.multi", "nozzle_height") == "alignment_bowl");
++    CHECK(helix::kiln::param("tool.multi", "count") == "4");
++    CHECK(helix::kiln::param("tool.multi", "idle_heating") == "true");
++    // Found at start only: Moonraker knows, not this file
++    CHECK_FALSE(helix::kiln::has("chamber.door"));
++    // Not in the description: not there
++    CHECK_FALSE(helix::kiln::has("camera.crosshair"));
++    CHECK(helix::kiln::param("tool.multi", "nonsense").empty());
++    CHECK(helix::kiln::param("camera", "count").empty());
++}
++
++TEST_CASE("kiln_device: no description, or a broken one, is no printer", "[kiln_device]") {
++    for (const char* text : {"", "{", "[]", "42", "{}", R"({"id": 3, "features": [], "feature_params": 1})",
++                             R"({"features": {"filament.ifs": "yes"}, "feature_params": {"tool.multi": 4}})"}) {
++        INFO(text);
++        const OnKilnPrinter on(text);
++        CHECK(helix::kiln::device_id().empty());
++        CHECK_FALSE(helix::kiln::has("filament.ifs"));
++        CHECK(helix::kiln::param("tool.multi", "count").empty());
++    }
++}
++
++TEST_CASE("kiln_device: no description, or a broken one: os-release's printer", "[kiln_device]") {
++    struct Reset {
++        ~Reset() {
++            helix::kiln::set_device_json_for_test(std::nullopt);
++        }
++    } reset;
++    const auto on = [](const char* json, const char* os_release) {
++        helix::kiln::set_device_json_for_test(std::string(json), os_release);
++    };
++    for (const char* json : {"", "{", "[]", "{}", R"({"id": "ad5x"})", R"({"features": {}})",
++                             R"({"id": "", "features": {"tool.multi": true}})"}) {
++        INFO(json);
++        on(json, "NAME=\"Kiln OS\"\nVERSION_CODENAME=\"AD5X\"\nID=buildroot\n");
++        CHECK(helix::kiln::device_id() == "ad5x");
++        CHECK(helix::kiln::has("filament.ifs"));
++        CHECK_FALSE(helix::kiln::has("tool.multi"));
++        for (const char* name : {"VERSION_CODENAME=\"Creator5\"", "VERSION_CODENAME=Creator5Pro\r\n"}) {
++            on(json, name);
++            CHECK(helix::kiln::device_id() == "creator5");
++            CHECK(helix::kiln::has("tool.multi"));
++            CHECK_FALSE(helix::kiln::has("filament.ifs"));
++            CHECK(helix::kiln::param("tool.multi", "nozzle_height") == "alignment_bowl");
++        }
++        // Another system, zMod's "<printer> <version>" among them, or no name
++        for (const char* other : {"", "VERSION_CODENAME=noble\n", "VERSION_CODENAME=\"AD5X 1.6\"",
++                                  "VERSION_CODENAME=\"\"", "VERSION_CODENAME="}) {
++            on(json, other);
++            CHECK(helix::kiln::device_id().empty());
++        }
++    }
++    // A good description goes before os-release
++    on(kCreator5, "VERSION_CODENAME=\"AD5X\"");
++    CHECK(helix::kiln::device_id() == "creator5");
++}

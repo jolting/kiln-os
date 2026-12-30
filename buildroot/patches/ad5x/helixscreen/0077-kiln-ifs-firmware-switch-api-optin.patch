@@ -38,7 +38,7 @@ to 4 minutes, and on stock firmware a plugin that needs Klipper firmware
 on the IFS is skipped until the switch back (Kiln no longer turns it
 off). Strings in translations/en.yml and ru.yml.
 
-HELIX_KILN_AD5X builds only; elsewhere nothing is asked and the row
+Printers with an IFS only; elsewhere nothing is asked and the row
 stays hidden.
 
 Tests: the view (each phase, the replug hint, done and failed texts, a
@@ -56,9 +56,21 @@ that commands no motion.
 Upstream: not applicable (AD5X OS specific)
 
 ---
+ include/ad5x_ifs_firmware_view.h         |  31 +-
+ include/ui_panel_settings.h              |   2 -
+ include/ui_settings_ad5x_ifs_firmware.h  | 226 ++++++++----
+ src/api/moonraker_discovery_sequence.cpp |  43 +--
+ src/application/discovery_steps.cpp      |  48 ++-
+ src/ui/ad5x_ifs_firmware_view.cpp        |  51 ++-
+ src/ui/settings/ui_panel_settings.cpp    |  12 +-
+ src/ui/ui_settings_ad5x_ifs_firmware.cpp | 604 ++++++++++++++-----------------
+ tests/unit/test_ad5x_ifs_firmware.cpp    | 411 ++++++++++++++++++---
+ tests/unit/test_job_holds_machine.cpp    |   9 +-
+ ui_xml/settings_hardware_overlay.xml     |   6 +-
+ 11 files changed, 927 insertions(+), 516 deletions(-)
 
 diff --git a/include/ad5x_ifs_firmware_view.h b/include/ad5x_ifs_firmware_view.h
-index 9ac3a53ff2..4e1c9a4382 100644
+index 9ac3a53f..4e1c9a43 100644
 --- a/include/ad5x_ifs_firmware_view.h
 +++ b/include/ad5x_ifs_firmware_view.h
 @@ -6,12 +6,13 @@
@@ -118,7 +130,7 @@ index 9ac3a53ff2..4e1c9a4382 100644
  using Translator = const char* (*)(const char*);
  void set_translator(Translator tr);
 diff --git a/include/ui_panel_settings.h b/include/ui_panel_settings.h
-index 3c61f82ad8..d39da16c0f 100644
+index 3c61f82a..d39da16c 100644
 --- a/include/ui_panel_settings.h
 +++ b/include/ui_panel_settings.h
 @@ -171,8 +171,6 @@ class SettingsPanel : public PanelBase {
@@ -131,7 +143,7 @@ index 3c61f82ad8..d39da16c0f 100644
      // Live status line shown under each stateful root row (settings_panel.xml),
      // refreshed by refresh_status_lines().
 diff --git a/include/ui_settings_ad5x_ifs_firmware.h b/include/ui_settings_ad5x_ifs_firmware.h
-index d965febcf7..ac71e894bc 100644
+index d965febc..ec3a8338 100644
 --- a/include/ui_settings_ad5x_ifs_firmware.h
 +++ b/include/ui_settings_ad5x_ifs_firmware.h
 @@ -2,18 +2,43 @@
@@ -184,7 +196,7 @@ index d965febcf7..ac71e894bc 100644
 + * shows the progress and the result; what it shows comes from
 + * ad5x_ifs_firmware_view.h.
 + *
-+ * HELIX_KILN_AD5X builds only: elsewhere nothing is asked and the row stays
++ * Printers with an IFS only: elsewhere nothing is asked and the row stays
 + * hidden.
   *
   * @pattern Overlay (lazy init) over a process-wide model
@@ -228,7 +240,7 @@ index d965febcf7..ac71e894bc 100644
 +/// How long after a request IFS objects aren't reported by the hardware check
 +inline constexpr uint32_t kHardwareQuietMs = 10 * 60 * 1000;
 +
-+/// True on HELIX_KILN_AD5X builds; tests override it.
++/// The printer has an IFS (kiln_device.h); tests override it.
 +bool built_in();
 +void set_built_in_for_test(std::optional<bool> value);
 +
@@ -453,7 +465,7 @@ index d965febcf7..ac71e894bc 100644
  };
  
 diff --git a/src/api/moonraker_discovery_sequence.cpp b/src/api/moonraker_discovery_sequence.cpp
-index 916f817a88..03f650bfa5 100644
+index 43f08334..2f59839c 100644
 --- a/src/api/moonraker_discovery_sequence.cpp
 +++ b/src/api/moonraker_discovery_sequence.cpp
 @@ -5,6 +5,7 @@
@@ -528,7 +540,7 @@ index 916f817a88..03f650bfa5 100644
      // Other variables on these macros (slicer args, profile names, etc.) are
      // irrelevant to the start-detection logic.
 diff --git a/src/application/discovery_steps.cpp b/src/application/discovery_steps.cpp
-index dd9d164d92..3ae1168853 100644
+index dd9d164d..3ae11688 100644
 --- a/src/application/discovery_steps.cpp
 +++ b/src/application/discovery_steps.cpp
 @@ -11,9 +11,9 @@
@@ -604,7 +616,7 @@ index dd9d164d92..3ae1168853 100644
  }
  
 diff --git a/src/ui/ad5x_ifs_firmware_view.cpp b/src/ui/ad5x_ifs_firmware_view.cpp
-index dd78cbd4f6..4eec4720df 100644
+index dd78cbd4..4eec4720 100644
 --- a/src/ui/ad5x_ifs_firmware_view.cpp
 +++ b/src/ui/ad5x_ifs_firmware_view.cpp
 @@ -4,6 +4,9 @@
@@ -735,7 +747,7 @@ index dd78cbd4f6..4eec4720df 100644
          v.kind = IfsFirmwareViewKind::Progress;
          v.title = tr("Switching IFS firmware…");
 diff --git a/src/ui/settings/ui_panel_settings.cpp b/src/ui/settings/ui_panel_settings.cpp
-index 91449173ea..5c48fd8245 100644
+index 91449173..5c48fd82 100644
 --- a/src/ui/settings/ui_panel_settings.cpp
 +++ b/src/ui/settings/ui_panel_settings.cpp
 @@ -193,9 +193,8 @@ void SettingsPanel::init_subjects() {
@@ -765,10 +777,16 @@ index 91449173ea..5c48fd8245 100644
      // latest return to the settings root.
      lv_subject_set_string(&settings_status_display_subject_,
 diff --git a/src/ui/ui_settings_ad5x_ifs_firmware.cpp b/src/ui/ui_settings_ad5x_ifs_firmware.cpp
-index d39b967af4..f55f3b97f1 100644
+index d39b967a..44c38769 100644
 --- a/src/ui/ui_settings_ad5x_ifs_firmware.cpp
 +++ b/src/ui/ui_settings_ad5x_ifs_firmware.cpp
-@@ -7,44 +7,79 @@
+@@ -2,49 +2,76 @@
+ 
+ #include "ui_settings_ad5x_ifs_firmware.h"
+ 
++#include "kiln_device.h"
+ #include "printer_network_state.h"
+ #include "printer_print_state.h"
  #include "ui_callback_helpers.h"
  #include "ui_emergency_stop.h"
  #include "ui_modal.h"
@@ -800,15 +818,6 @@ index d39b967af4..f55f3b97f1 100644
 -constexpr const char* kSwitchMethod = "server.kiln.post_ifs_firmware";
 -constexpr uint32_t kPollMs = 1000;
 -constexpr uint32_t kPollTimeoutMs = 5000;
-+// The touch screen is the AD5X's own (HELIX_KILN_AD5X, set in
-+// buildroot/package/helixscreen/helixscreen.mk); other builds have no
-+// kiln_os component to ask.
-+#if defined(HELIX_KILN_AD5X)
-+constexpr bool kBuiltIn = true;
-+#else
-+constexpr bool kBuiltIn = false;
-+#endif
-+
 +std::optional<bool> g_built_in_override;
  
  const char* translate(const char* english) {
@@ -834,7 +843,7 @@ index d39b967af4..f55f3b97f1 100644
  } // namespace
  
 +bool built_in() {
-+    return g_built_in_override.value_or(kBuiltIn);
++    return g_built_in_override.value_or(kiln::has("filament.ifs"));
 +}
 +
 +void set_built_in_for_test(std::optional<bool> value) {
@@ -861,7 +870,7 @@ index d39b967af4..f55f3b97f1 100644
  void expect_hardware_change(uint32_t ms) {
      g_expect_since = lv_tick_get();
      g_expect_for = ms;
-@@ -59,12 +94,8 @@ bool hardware_change_expected() {
+@@ -59,12 +86,8 @@ bool hardware_change_expected() {
  }
  
  bool available() {
@@ -876,7 +885,7 @@ index d39b967af4..f55f3b97f1 100644
  }
  
  // ============================================================================
-@@ -73,7 +104,7 @@ bool available() {
+@@ -73,7 +96,7 @@ bool available() {
  
  Ad5xIfsFirmwareModel::~Ad5xIfsFirmwareModel() {
      lifetime_.invalidate();
@@ -885,7 +894,7 @@ index d39b967af4..f55f3b97f1 100644
      klippy_observer_.reset();
      subjects_.deinit_all();
  }
-@@ -82,106 +113,237 @@ void Ad5xIfsFirmwareModel::init_subjects() {
+@@ -82,106 +105,237 @@ void Ad5xIfsFirmwareModel::init_subjects() {
      if (subjects_initialized_) {
          return;
      }
@@ -1199,7 +1208,7 @@ index d39b967af4..f55f3b97f1 100644
      notify();
  }
  
-@@ -196,6 +358,24 @@ void Ad5xIfsFirmwareModel::notify() {
+@@ -196,6 +350,24 @@ void Ad5xIfsFirmwareModel::notify() {
      }
  }
  
@@ -1224,7 +1233,7 @@ index d39b967af4..f55f3b97f1 100644
  Ad5xIfsFirmwareModel& model() {
      return helix::lazy_global<Ad5xIfsFirmwareModel>("Ad5xIfsFirmwareModel");
  }
-@@ -211,7 +391,6 @@ namespace helix::settings {
+@@ -211,7 +383,6 @@ namespace helix::settings {
  namespace fw = helix::ad5x_ifs_firmware;
  
  Ad5xIfsFirmwareOverlay::~Ad5xIfsFirmwareOverlay() {
@@ -1232,7 +1241,7 @@ index d39b967af4..f55f3b97f1 100644
      deinit_subjects();
  }
  
-@@ -248,14 +427,8 @@ void Ad5xIfsFirmwareOverlay::on_activate() {
+@@ -248,14 +419,8 @@ void Ad5xIfsFirmwareOverlay::on_activate() {
      OverlayBase::on_activate();
  
      auto& m = fw::model();
@@ -1249,7 +1258,7 @@ index d39b967af4..f55f3b97f1 100644
  
      print_observer_ = ui::observe<const char*>(
          get_printer_state().print_state().get_print_state_subject(), this,
-@@ -266,182 +439,39 @@ void Ad5xIfsFirmwareOverlay::on_activate() {
+@@ -266,182 +431,39 @@ void Ad5xIfsFirmwareOverlay::on_activate() {
  }
  
  void Ad5xIfsFirmwareOverlay::on_deactivating(DeactivateReason /*reason*/) {
@@ -1440,7 +1449,7 @@ index d39b967af4..f55f3b97f1 100644
      const bool offered = target == "stock" ? v.offer_stock : v.offer_klipper;
      if (v.kind != fw::IfsFirmwareViewKind::Choose || !offered || !v.choice_enabled) {
          return;
-@@ -450,76 +480,12 @@ void Ad5xIfsFirmwareOverlay::handle_switch(const std::string& target) {
+@@ -450,76 +472,12 @@ void Ad5xIfsFirmwareOverlay::handle_switch(const std::string& target) {
      helix::ui::ConfirmOptions opts;
      opts.owner_token = object_lifetime_.token();
      helix::ui::modal_confirm(c.title.c_str(), c.body.c_str(), ModalSeverity::Warning,
@@ -1521,7 +1530,7 @@ index d39b967af4..f55f3b97f1 100644
  
  } // namespace helix::settings
 diff --git a/tests/unit/test_ad5x_ifs_firmware.cpp b/tests/unit/test_ad5x_ifs_firmware.cpp
-index 0b2f81851c..e3501686e4 100644
+index 0b2f8185..e3501686 100644
 --- a/tests/unit/test_ad5x_ifs_firmware.cpp
 +++ b/tests/unit/test_ad5x_ifs_firmware.cpp
 @@ -1,18 +1,37 @@
@@ -2057,10 +2066,10 @@ index 0b2f81851c..e3501686e4 100644
 +    CHECK(ifs_firmware_view(model().status(), true, 0).kind == IfsFirmwareViewKind::Choose);
 +}
 diff --git a/tests/unit/test_job_holds_machine.cpp b/tests/unit/test_job_holds_machine.cpp
-index f72990e195..94f68b5c92 100644
+index f9055a8f..cd9bdb5c 100644
 --- a/tests/unit/test_job_holds_machine.cpp
 +++ b/tests/unit/test_job_holds_machine.cpp
-@@ -860,12 +860,15 @@ constexpr const char* kNoMachineControlFiles[] = {
+@@ -868,12 +868,15 @@ constexpr const char* kNoMachineControlFiles[] = {
      "ui_xml/ad5x_refill_notice_modal.xml",
      "ui_xml/components/ad5x_sound_event_row.xml",
      "ui_xml/settings_ad5x_refill_overlay.xml",
@@ -2080,7 +2089,7 @@ index f72990e195..94f68b5c92 100644
  
  std::string read_xml(const std::string& path) {
 diff --git a/ui_xml/settings_hardware_overlay.xml b/ui_xml/settings_hardware_overlay.xml
-index 0f9f18f662..faa3e5c3b0 100644
+index 0f9f18f6..faa3e5c3 100644
 --- a/ui_xml/settings_hardware_overlay.xml
 +++ b/ui_xml/settings_hardware_overlay.xml
 @@ -77,11 +77,13 @@

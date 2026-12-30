@@ -12,6 +12,10 @@ is split into folders:
 Here (`buildroot/patches/<folder>/<package>/`) for the Buildroot packages:
 the defconfig's `BR2_GLOBAL_PATCH_DIR` lists `shared` and the printer's
 folder, and Buildroot applies each folder's `<package>/` patches in name order.
+HelixScreen is the exception: one program serves every printer, so every
+image's gets `shared/`, `ad5x/` and `creator5/`, in that order
+(`package/helixscreen/helixscreen.mk`). Its folders say whose a patch is and
+who reviews it.
 The other series use the same folders: `kernel-ingenic66/patches/`,
 `kernel-mainline/patches/` (their build scripts take `BOARD=`, default
 `ad5x`) and `klipper/mcu-patches/` (`tools/build_mcu.sh` applies `shared/`
@@ -27,6 +31,14 @@ Creator 5's boards). U-Boot isn't split yet (below).
   `helixscreen-shared` step (`tools/test_helixscreen.sh --shared-only`)
   applies `shared/` alone to the pinned source, builds it and runs its unit
   tests.
+- **HelixScreen has no `#ifdef` for a printer.** What only some printers have,
+  the program asks at run time: Klipper (an object, a macro), or the printer's
+  description (`helix::kiln::has()`, `param()` in `kiln_device.h`, shared patch
+  0169, from `/etc/kiln/device.json`). `tools/test_screen_features.py` checks
+  that the names asked for are `klipper/common/features.toml`'s, and that the
+  program's own list of printers, for a missing or broken description, agrees
+  with every `device.toml`. A printer folder's patch is written on top of the
+  folders before it.
 - **A change that is part shared, part one printer's is two patches** with the
   same number: `NNNN-name.patch` in `shared/` and `NNNN-name-ad5x-part.patch`
   in `ad5x/` (the part that needs the AD5X's code). Each says where the other
@@ -34,10 +46,9 @@ Creator 5's boards). U-Boot isn't split yet (below).
 - **Strings are shared.** HelixScreen's translation files are one catalog for
   every printer (as upstream's): a printer patch's strings are
   `NNNN-name-strings.patch` in `shared/`, at the patch's own number. A string
-  another printer doesn't use costs nothing. The exception is a translation
-  that is right on one printer only and changes an upstream text every
-  printer shows: 0030's AD5X part names upstream's generic AMS texts "IFS"
-  in Russian. Kiln OS ships English and Russian, so the patches change
+  another printer doesn't use costs nothing. A translation that is
+  right on one printer only can't change an upstream text every printer shows:
+  the page asks what the printer has and shows a text of its own. Kiln OS ships English and Russian, so the patches change
   `en.yml` and `ru.yml` only; the other catalogs stay upstream's.
 - **Numbers record when a patch was written; folders decide how it is
   applied.** A new patch takes the next free number of its series whatever

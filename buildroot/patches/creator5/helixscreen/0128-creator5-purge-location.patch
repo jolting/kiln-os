@@ -24,10 +24,21 @@ purge_box.cpp holds the status parse and the command line, without
 LVGL, with a unit test (test_purge_box.cpp).
 
 ---
+ include/purge_box.h                       |  54 +++++++
+ include/ui_settings_printing.h            |   3 +
+ include/ui_settings_purge_box.h           |  83 +++++++++++
+ src/printer/purge_box.cpp                 |  86 +++++++++++
+ src/ui/settings/ui_settings_printing.cpp  |   7 +
+ src/ui/settings/ui_settings_purge_box.cpp | 238 ++++++++++++++++++++++++++++++
+ tests/unit/test_job_holds_machine.cpp     |   3 +
+ tests/unit/test_purge_box.cpp             |  66 +++++++++
+ ui_xml/purge_box_overlay.xml              |  56 +++++++
+ ui_xml/settings_printing_overlay.xml      |   6 +
+ 10 files changed, 602 insertions(+)
 
 diff --git a/include/purge_box.h b/include/purge_box.h
 new file mode 100644
-index 0000000000..2847c788d2
+index 00000000..2847c788
 --- /dev/null
 +++ b/include/purge_box.h
 @@ -0,0 +1,54 @@
@@ -86,7 +97,7 @@ index 0000000000..2847c788d2
 +
 +} // namespace helix
 diff --git a/include/ui_settings_printing.h b/include/ui_settings_printing.h
-index 80b009fc2b..43507a2e36 100644
+index 80b009fc..43507a2e 100644
 --- a/include/ui_settings_printing.h
 +++ b/include/ui_settings_printing.h
 @@ -26,6 +26,7 @@
@@ -108,7 +119,7 @@ index 80b009fc2b..43507a2e36 100644
      /// while the page is open.
 diff --git a/include/ui_settings_purge_box.h b/include/ui_settings_purge_box.h
 new file mode 100644
-index 0000000000..47b3bcce8a
+index 00000000..47b3bcce
 --- /dev/null
 +++ b/include/ui_settings_purge_box.h
 @@ -0,0 +1,83 @@
@@ -197,7 +208,7 @@ index 0000000000..47b3bcce8a
 +} // namespace helix
 diff --git a/src/printer/purge_box.cpp b/src/printer/purge_box.cpp
 new file mode 100644
-index 0000000000..4a8036d628
+index 00000000..4a8036d6
 --- /dev/null
 +++ b/src/printer/purge_box.cpp
 @@ -0,0 +1,86 @@
@@ -288,7 +299,7 @@ index 0000000000..4a8036d628
 +
 +} // namespace helix
 diff --git a/src/ui/settings/ui_settings_printing.cpp b/src/ui/settings/ui_settings_printing.cpp
-index 77cbf1d109..b6b345ff46 100644
+index 77cbf1d1..b6b345ff 100644
 --- a/src/ui/settings/ui_settings_printing.cpp
 +++ b/src/ui/settings/ui_settings_printing.cpp
 @@ -20,6 +20,7 @@
@@ -328,7 +339,7 @@ index 77cbf1d109..b6b345ff46 100644
  } // namespace helix::settings
 diff --git a/src/ui/settings/ui_settings_purge_box.cpp b/src/ui/settings/ui_settings_purge_box.cpp
 new file mode 100644
-index 0000000000..d7b33d96cf
+index 00000000..886e476b
 --- /dev/null
 +++ b/src/ui/settings/ui_settings_purge_box.cpp
 @@ -0,0 +1,238 @@
@@ -571,12 +582,13 @@ index 0000000000..d7b33d96cf
 +} // namespace settings
 +} // namespace helix
 diff --git a/tests/unit/test_job_holds_machine.cpp b/tests/unit/test_job_holds_machine.cpp
+index cd9bdb5c..3a433a2e 100644
 --- a/tests/unit/test_job_holds_machine.cpp
 +++ b/tests/unit/test_job_holds_machine.cpp
-@@ -422,6 +422,9 @@ constexpr GuardedFile kGuardedFiles[] = {
-     // Klipper
+@@ -424,6 +424,9 @@ constexpr GuardedFile kGuardedFiles[] = {
      {"ui_xml/components/ad5x_catalog_row.xml", 1},
      {"ui_xml/components/ad5x_plugin_row.xml", 3},
+     {"ui_xml/settings_ad5x_soak_overlay.xml", 1},
 +    // Kiln OS: Purge Location's steps, Move There and Factory move the nozzle
 +    // with X and Y homed
 +    {"ui_xml/purge_box_overlay.xml", 6},
@@ -585,7 +597,7 @@ diff --git a/tests/unit/test_job_holds_machine.cpp b/tests/unit/test_job_holds_m
  /// Control-bearing files that command nothing on the printer. A guard appearing
 diff --git a/tests/unit/test_purge_box.cpp b/tests/unit/test_purge_box.cpp
 new file mode 100644
-index 0000000000..b0a9d7bf9c
+index 00000000..b0a9d7bf
 --- /dev/null
 +++ b/tests/unit/test_purge_box.cpp
 @@ -0,0 +1,66 @@
@@ -657,7 +669,7 @@ index 0000000000..b0a9d7bf9c
 +}
 diff --git a/ui_xml/purge_box_overlay.xml b/ui_xml/purge_box_overlay.xml
 new file mode 100644
-index 0000000000..63d1abebd9
+index 00000000..e9df34f2
 --- /dev/null
 +++ b/ui_xml/purge_box_overlay.xml
 @@ -0,0 +1,56 @@
@@ -718,7 +730,7 @@ index 0000000000..63d1abebd9
 +  </view>
 +</component>
 diff --git a/ui_xml/settings_printing_overlay.xml b/ui_xml/settings_printing_overlay.xml
-index 0a6ba43008..cc694e0fba 100644
+index 0a6ba430..cc694e0f 100644
 --- a/ui_xml/settings_printing_overlay.xml
 +++ b/ui_xml/settings_printing_overlay.xml
 @@ -28,6 +28,12 @@

@@ -3,7 +3,7 @@ From: djvalic <djvalic@users.noreply.github.com>
 Date: Sun, 15 Nov 2026 12:30:00 -0500
 Subject: [PATCH] ad5x: saved touch ranges carry the touch units tag
 
-On the AD5X build (HELIX_KILN_AD5X) kiln_touch_units_tagged() is true,
+On the AD5X (helix::kiln::device_id()) kiln_touch_units_tagged() is true,
 so every save of the touch range writes input.ad5x_touch_units: "stock"
 on the 5.10 kernel, "own" on Kiln's kernels. Kiln's ad5x-touch-units
 takes a range without the tag as stock units, so a calibration made on
@@ -14,36 +14,68 @@ Kiln per-printer split (2026-12-09): the AD5X part of
 shared/0071-kiln-reboot-shutdown-through-agent-touch-units.patch.
 
 ---
+ src/platform/input/touch_calibration_wrapper.cpp |  5 +++--
+ tests/unit/test_kiln_touch_units.cpp             | 12 +++++++++++-
+ 2 files changed, 14 insertions(+), 3 deletions(-)
 
 diff --git a/src/platform/input/touch_calibration_wrapper.cpp b/src/platform/input/touch_calibration_wrapper.cpp
-index edf4ff4545..395a2d676b 100644
+index edf4ff45..8655f8c3 100644
 --- a/src/platform/input/touch_calibration_wrapper.cpp
 +++ b/src/platform/input/touch_calibration_wrapper.cpp
-@@ -468,7 +468,11 @@ const char* kiln_touch_units(const std::string& kernel_release) {
+@@ -2,6 +2,7 @@
+ 
+ #include "touch_calibration_wrapper.h"
+ 
++#include "kiln_device.h"
+ #include "config.h"
+ #include "display_backend.h"
+ #include "helix_display_telemetry.h"
+@@ -459,7 +460,7 @@ TouchRangeSettings load_touch_range() {
+ }
+ 
+ namespace {
+-// Kiln OS (HELIX_KILN_AD5X, set by its helixscreen.mk): tag saved ranges
++// Kiln OS's AD5X (its touch driver's units differ by kernel): tag saved ranges
+ std::optional<bool> s_kiln_touch_units_override;
+ } // namespace
+ 
+@@ -468,7 +469,7 @@ const char* kiln_touch_units(const std::string& kernel_release) {
  }
  
  bool kiln_touch_units_tagged() {
-+#if defined(HELIX_KILN_AD5X)
-+    return s_kiln_touch_units_override.value_or(true);
-+#else
-     return s_kiln_touch_units_override.value_or(false);
-+#endif
+-    return s_kiln_touch_units_override.value_or(false);
++    return s_kiln_touch_units_override.value_or(kiln::device_id() == "ad5x");
  }
  
  void set_kiln_touch_units_tagged_for_test(std::optional<bool> on) {
 diff --git a/tests/unit/test_kiln_touch_units.cpp b/tests/unit/test_kiln_touch_units.cpp
-index dad76d8ebf..0c3437c840 100644
+index dad76d8e..50cb8af6 100644
 --- a/tests/unit/test_kiln_touch_units.cpp
 +++ b/tests/unit/test_kiln_touch_units.cpp
-@@ -84,7 +84,11 @@ TEST_CASE("Kiln touch units: tagged on every save on Kiln builds",
+@@ -12,6 +12,7 @@
+  */
+ 
+ #include "config.h"
++#include "on_kiln_printer.h"
+ #include "touch_calibration_wrapper.h"
+ 
+ #include <string>
+@@ -82,8 +83,17 @@ TEST_CASE("Kiln touch units: tagged on every save on Kiln builds",
+         save_touch_range(range);
+         CHECK_FALSE(cfg->exists("/input/ad5x_touch_units"));
      }
-     SECTION("the build's own answer") {
+-    SECTION("the build's own answer") {
++    SECTION("each printer's own answer") {
          set_kiln_touch_units_tagged_for_test(std::nullopt);
-+#if defined(HELIX_KILN_AD5X)
-+        CHECK(kiln_touch_units_tagged());
-+#else
++        {
++            const helix::test::OnKilnPrinter on("{}"); // no printer known
++            CHECK_FALSE(kiln_touch_units_tagged());
++        }
++        {
++            const helix::test::OnKilnPrinter on(helix::test::kAd5x);
++            CHECK(kiln_touch_units_tagged());
++        }
++        const helix::test::OnKilnPrinter on(helix::test::kCreator5);
          CHECK_FALSE(kiln_touch_units_tagged());
-+#endif
      }
  
-     set_kiln_touch_units_tagged_for_test(std::nullopt);
