@@ -51,10 +51,24 @@ the printer's words leaving with their step; the default profile's
 checklist unchanged; the rows the screen draws.
 
 ---
+ assets/config/print_start_profiles/ad5x.json       |  30 +
+ assets/config/printer_database.json                |   2 +
+ include/preprint_checklist.h                       |  26 +-
+ include/print_start_collector.h                    |  10 +
+ include/print_start_profile.h                      |  40 ++
+ src/print/preprint_checklist.cpp                   |  62 +-
+ src/print/print_start_collector.cpp                |  59 +-
+ src/print/print_start_profile.cpp                  |  80 +++
+ src/ui/print/ui_print_status_tiles.cpp             |  17 +-
+ tests/unit/test_kiln_print_start_ad5x.cpp          | 767 +++++++++++++++++++++
+ tests/unit/test_kiln_printer_pages.cpp             |  45 ++
+ tests/unit/test_print_status_redesign.cpp          |  81 ++-
+ ui_xml/variants/ifs/print_status_job_checklist.xml | 143 ++++
+ 13 files changed, 1346 insertions(+), 16 deletions(-)
 
 diff --git a/assets/config/print_start_profiles/ad5x.json b/assets/config/print_start_profiles/ad5x.json
 new file mode 100644
-index 0000000000..26d1144624
+index 00000000..26d11446
 --- /dev/null
 +++ b/assets/config/print_start_profiles/ad5x.json
 @@ -0,0 +1,30 @@
@@ -89,10 +103,10 @@ index 0000000000..26d1144624
 +  }
 +}
 diff --git a/assets/config/printer_database.json b/assets/config/printer_database.json
-index 01b6e0bf2d..94f30d293a 100644
+index 6695f63a..3493df15 100644
 --- a/assets/config/printer_database.json
 +++ b/assets/config/printer_database.json
-@@ -639,6 +639,8 @@
+@@ -640,6 +640,8 @@
        "image": "flashforge-adventurer-5x.png",
        "preset": "ad5x",
        "z_offset_calibration_strategy": "firmware_managed",
@@ -102,7 +116,7 @@ index 01b6e0bf2d..94f30d293a 100644
          {
            "type": "object_exists",
 diff --git a/include/preprint_checklist.h b/include/preprint_checklist.h
-index 8d6ff72c39..58ae6a2f04 100644
+index 8d6ff72c..58ae6a2f 100644
 --- a/include/preprint_checklist.h
 +++ b/include/preprint_checklist.h
 @@ -9,6 +9,7 @@
@@ -160,7 +174,7 @@ index 8d6ff72c39..58ae6a2f04 100644
  build_preprint_checklist(const PreprintChecklistInput& in);
  
 diff --git a/include/print_start_collector.h b/include/print_start_collector.h
-index 996630d8bf..a5139478d7 100644
+index 996630d8..a5139478 100644
 --- a/include/print_start_collector.h
 +++ b/include/print_start_collector.h
 @@ -382,6 +382,11 @@ class PrintStartCollector : public std::enable_shared_from_this<PrintStartCollec
@@ -188,7 +202,7 @@ index 996630d8bf..a5139478d7 100644
      /// so one older than kHeaterWaitReportGap means no wait is blocking.
      /// Guarded by state_mutex_.
 diff --git a/include/print_start_profile.h b/include/print_start_profile.h
-index 510da62f42..94d93ee90b 100644
+index 510da62f..94d93ee9 100644
 --- a/include/print_start_profile.h
 +++ b/include/print_start_profile.h
 @@ -7,6 +7,7 @@
@@ -274,7 +288,7 @@ index 510da62f42..94d93ee90b 100644
       * @brief Run the compiled-pattern matching loop over one pattern list
       */
 diff --git a/src/print/preprint_checklist.cpp b/src/print/preprint_checklist.cpp
-index f0520fc69c..e571a69506 100644
+index f0520fc6..e571a695 100644
 --- a/src/print/preprint_checklist.cpp
 +++ b/src/print/preprint_checklist.cpp
 @@ -23,6 +23,44 @@ bool contains(const std::vector<PreprintStepRow>& rows, PrintStartPhase p) {
@@ -370,7 +384,7 @@ index f0520fc69c..e571a69506 100644
  
      // Drop the oldest done rows first; the current row and upcoming rows stay.
 diff --git a/src/print/print_start_collector.cpp b/src/print/print_start_collector.cpp
-index a41ab54ac5..69eef1bf2f 100644
+index a41ab54a..69eef1bf 100644
 --- a/src/print/print_start_collector.cpp
 +++ b/src/print/print_start_collector.cpp
 @@ -505,6 +505,7 @@ void PrintStartCollector::reset_run_locked() {
@@ -496,7 +510,7 @@ index a41ab54ac5..69eef1bf2f 100644
      helix::apply_declared_to_checklist(declared_, in.expected_order, in.predicted_seconds);
      // The mesh under way times itself: its row counts down what the probes
 diff --git a/src/print/print_start_profile.cpp b/src/print/print_start_profile.cpp
-index 7d6bfa5e00..9f5972d327 100644
+index 7d6bfa5e..9f5972d3 100644
 --- a/src/print/print_start_profile.cpp
 +++ b/src/print/print_start_profile.cpp
 @@ -248,6 +248,11 @@ bool PrintStartProfile::match_pattern_list(const std::vector<ResponsePattern>& p
@@ -608,7 +622,7 @@ index 7d6bfa5e00..9f5972d327 100644
      // Profiles are hand-written JSON, so the spelling is case-folded before the
      // canonical lookup; the lookup itself is exact.
 diff --git a/src/ui/print/ui_print_status_tiles.cpp b/src/ui/print/ui_print_status_tiles.cpp
-index b4fcad6f61..0873dbeed8 100644
+index b4fcad6f..0873dbee 100644
 --- a/src/ui/print/ui_print_status_tiles.cpp
 +++ b/src/ui/print/ui_print_status_tiles.cpp
 @@ -126,6 +126,18 @@ const char* fan_chip_label(PrintStatusChip c) {
@@ -651,7 +665,7 @@ index b4fcad6f61..0873dbeed8 100644
      set_string(&step_position_text_, step_position_buf_, sizeof(step_position_buf_), position);
 diff --git a/tests/unit/test_kiln_print_start_ad5x.cpp b/tests/unit/test_kiln_print_start_ad5x.cpp
 new file mode 100644
-index 0000000000..f907ee8ed2
+index 00000000..f907ee8e
 --- /dev/null
 +++ b/tests/unit/test_kiln_print_start_ad5x.cpp
 @@ -0,0 +1,767 @@
@@ -1422,17 +1436,132 @@ index 0000000000..f907ee8ed2
 +    CHECK(in.current_text.empty());
 +    CHECK(in.expected_order == std::vector<P>{P::HOMING, P::PURGING, P::CLEANING, P::BED_MESH});
 +}
+diff --git a/tests/unit/test_kiln_printer_pages.cpp b/tests/unit/test_kiln_printer_pages.cpp
+new file mode 100644
+index 00000000..48d31b1f
+--- /dev/null
++++ b/tests/unit/test_kiln_printer_pages.cpp
+@@ -0,0 +1,45 @@
++// Copyright (C) 2026 356C LLC
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++/**
++ * @file test_kiln_printer_pages.cpp
++ * @brief One program for every Kiln OS printer: what it shows on each
++ */
++
++#include "first_run_tour.h"
++#include "kiln_device.h"
++#include "on_kiln_printer.h"
++#include "tour_steps.h"
++
++#include "../catch_amalgamated.hpp"
++
++using helix::test::kAd5x;
++using helix::test::kCreator5;
++using helix::test::OnKilnPrinter;
++
++TEST_CASE("kiln_device: pages and words for each printer", "[kiln_device]") {
++    const std::string tile = "components/print_status_printer_tile.xml";
++    SECTION("AD5X") {
++        const OnKilnPrinter on(kAd5x);
++        CHECK(helix::tour::kiln_tour());
++        CHECK(helix::tour::tour_version() == helix::tour::kKilnTourVersion);
++        CHECK(helix::kiln::xml_file_for_printer(tile) == "variants/ifs/print_status_printer_tile.xml");
++        CHECK(helix::kiln::xml_file_for_printer("home_panel.xml") == "home_panel.xml");
++        CHECK(helix::kiln::xml_file_is_printers("home_panel.xml"));
++        CHECK_FALSE(helix::kiln::xml_file_is_printers(tile));
++        CHECK(helix::kiln::xml_file_is_printers("variants/ifs/print_status_printer_tile.xml"));
++    }
++    SECTION("Creator 5") {
++        const OnKilnPrinter on(kCreator5);
++        CHECK_FALSE(helix::tour::kiln_tour());
++        CHECK(helix::tour::tour_version() == helix::tour::kTourVersion);
++        CHECK(helix::kiln::xml_file_for_printer(tile) == tile);
++        CHECK(helix::kiln::xml_file_is_printers(tile));
++        CHECK_FALSE(helix::kiln::xml_file_is_printers("variants/ifs/print_status_printer_tile.xml"));
++    }
++    SECTION("not Kiln OS") {
++        const OnKilnPrinter on("{}");
++        CHECK_FALSE(helix::tour::kiln_tour());
++        CHECK(helix::kiln::xml_file_for_printer(tile) == tile);
++    }
++}
 diff --git a/tests/unit/test_print_status_redesign.cpp b/tests/unit/test_print_status_redesign.cpp
-index bf2b74d76d..5b24c26da0 100644
+index bf2b74d7..a6bd2f68 100644
 --- a/tests/unit/test_print_status_redesign.cpp
 +++ b/tests/unit/test_print_status_redesign.cpp
-@@ -325,6 +325,51 @@ TEST_CASE_METHOD(Landscape800, "every locale's step names reach the checklist wh
+@@ -21,7 +21,9 @@
+ #include "config.h"
+ #include "core/update_queue.h"
+ #include "helix-xml/src/xml/lv_xml.h"
++#include "helix-xml/src/xml/lv_xml_component.h"
+ #include "led/led_controller.h"
++#include "on_kiln_printer.h"
+ #include "prerendered_images.h"
+ #include "print_start_phase.h"
+ #include "print_start_phase_label.h"
+@@ -145,11 +147,30 @@ std::shared_ptr<void> enable_lane_tray_widget() {
+     return std::shared_ptr<void>(nullptr, [](void*) { AmsState::instance().clear_backends(); });
+ }
+ 
++/// The pages the AD5X has in a version of its own (ui_xml/variants/ifs), until
++/// the end of the scope: the first use after either end reads the file again.
++struct Ad5xPages {
++    helix::test::OnKilnPrinter ad5x{helix::test::kAd5x};
++    Ad5xPages() {
++        forget();
++    }
++    ~Ad5xPages() {
++        forget();
++    }
++    static void forget() {
++        for (const char* name : {"print_status_printer_tile", "print_status_job_checklist"}) {
++            if (lv_xml_component_find_scope(name)) {
++                lv_xml_component_unregister(name);
++            }
++        }
++    }
++};
++
+ /// The panel's own XML built at a screen size, with a tagged printer picture.
+ class TileFixture : public PrintStatusPanelFixture {
+   public:
+-    TileFixture(int32_t screen_w, int32_t screen_h, bool lane_tray = false)
+-        : PrintStatusPanelFixture([screen_w, screen_h, lane_tray]() -> std::shared_ptr<void> {
++    TileFixture(int32_t screen_w, int32_t screen_h, bool lane_tray = false, bool ad5x = false)
++        : PrintStatusPanelFixture([screen_w, screen_h, lane_tray, ad5x]() -> std::shared_ptr<void> {
+               // The chips read the light and tool-badge subjects their owners publish.
+               helix::led::LedController::instance().init(nullptr, nullptr);
+               ToolState::instance().init_subjects(false);
+@@ -158,7 +179,8 @@ class TileFixture : public PrintStatusPanelFixture {
+               // before any panel, as in the app.
+               helix::PrinterImageManager::instance().init_subjects();
+               auto geometry = std::make_shared<helix::test::ScopedGeometry>(screen_w, screen_h);
+-              return std::shared_ptr<void>(geometry.get(), [geometry, filament](void*) {});
++              auto pages = ad5x ? std::make_shared<Ad5xPages>() : nullptr;
++              return std::shared_ptr<void>(geometry.get(), [geometry, filament, pages](void*) {});
+           }) {
+         lv_obj_set_hidden(root_, false);
+         tile_ = lv_obj_find_by_name(root_, "ps_printer_tile");
+@@ -207,6 +229,10 @@ class TileFixture : public PrintStatusPanelFixture {
+ struct Landscape800 : TileFixture {
+     Landscape800() : TileFixture(800, 480) {}
+ };
++/// The same on the AD5X, whose printer tile and checklist are its own pages
++struct Ad5xLandscape800 : TileFixture {
++    Ad5xLandscape800() : TileFixture(800, 480, false, true) {}
++};
+ struct Portrait320 : TileFixture {
+     Portrait320() : TileFixture(320, 480) {}
+ };
+@@ -325,6 +351,51 @@ TEST_CASE_METHOD(Landscape800, "every locale's step names reach the checklist wh
      }
  }
  
 +// Kiln OS (AD5X): the running step reads as the printer's own status line
 +// (patch 0067, which replaced patch 0062's separate line above the list).
-+TEST_CASE_METHOD(Landscape800, "kiln ad5x: the running step shows the printer's words",
++TEST_CASE_METHOD(Ad5xLandscape800, "kiln ad5x: the running step shows the printer's words",
 +                 "[print_status][kiln][ad5x]") {
 +    tiles().set_checklist_source([]() -> std::optional<PreprintChecklistInput> {
 +        PreprintChecklistInput in;
@@ -1478,43 +1607,163 @@ index bf2b74d76d..5b24c26da0 100644
  TEST_CASE_METHOD(Landscape800, "printing hides checklist and shows preview", "[print_status]") {
      tiles().set_checklist_source([]() -> std::optional<PreprintChecklistInput> {
          PreprintChecklistInput in;
-diff --git a/ui_xml/components/print_status_job_checklist.xml b/ui_xml/components/print_status_job_checklist.xml
-index 0404ecc418..322750b8c8 100644
---- a/ui_xml/components/print_status_job_checklist.xml
-+++ b/ui_xml/components/print_status_job_checklist.xml
-@@ -9,7 +9,9 @@
-      step large, its countdown and a dot per step instead.
-      A file with no thumbnail of its own shows the toolpath instead: once the
-      viewer is up the list turns see-through, and each line of text sits on
--     its own pill so it stays readable over the model. -->
+@@ -2337,7 +2408,9 @@ struct Ad5xTile800 : PrintStatusPanelFixture {
+               ToolState::instance().init_subjects(false);
+               helix::PrinterImageManager::instance().init_subjects();
+               AmsState::instance().init_subjects(true);
+-              return std::make_shared<helix::test::ScopedGeometry>(800, 480);
++              auto geometry = std::make_shared<helix::test::ScopedGeometry>(800, 480);
++              auto pages = std::make_shared<Ad5xPages>();
++              return std::shared_ptr<void>(geometry.get(), [geometry, pages](void*) {});
+           }) {
+         lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);
+         settle();
+diff --git a/ui_xml/variants/ifs/print_status_job_checklist.xml b/ui_xml/variants/ifs/print_status_job_checklist.xml
+new file mode 100644
+index 00000000..322750b8
+--- /dev/null
++++ b/ui_xml/variants/ifs/print_status_job_checklist.xml
+@@ -0,0 +1,143 @@
++<?xml version="1.0"?>
++<!-- Copyright (C) 2026 356C LLC -->
++<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
++<!-- Print status job tile, pre-print: the start sequence over the slicer
++     thumbnail, which sits on the tile's right and fades under the text.
++     The list shows ps_step_count rows of ps_step_<i>_name / _time / _status
++     (PreprintStepStatus: 0 Done, 1 Current, 2 Upcoming). Where the tile is
++     too small for the list (ps_checklist_compact = 1) it shows the current
++     step large, its countdown and a dot per step instead.
++     A file with no thumbnail of its own shows the toolpath instead: once the
++     viewer is up the list turns see-through, and each line of text sits on
 +     its own pill so it stays readable over the model. Kiln OS (AD5X):
 +     the current step's name is the printer's own status line ("Heat soak
 +     1:53", "Checking Z"), which this tile covers while the print starts. -->
- <component>
-   <styles>
-     <style name="step_done" text_color="#success"/>
-@@ -61,13 +63,6 @@
-           <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
-         </text_small>
-       </lv_obj>
--      <!-- Kiln OS (AD5X): the printer's own status line (M117), e.g.
--           "Heat soak 1:53", "Checking Z", "Meshing print area"; this list
--           covers the card's M117 row while the print starts. -->
--      <text_small name="ps_checklist_message"
--                  width="100%" bind_text="display_message" style_text_color="#warning" long_mode="dots" hidden="true">
--        <bind_flag_if_eq subject="display_message_visible" flag="hidden" ref_value="0"/>
--      </text_small>
-       <repeat count="8">
-         <lv_obj name="ps_step_row_${i}"
-                 width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
-@@ -129,10 +124,6 @@
-       <text_small name="ps_checklist_current_time" bind_text="ps_step_current_time" style_text_color="#warning">
-         <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
-       </text_small>
--      <text_small name="ps_checklist_compact_message"
--                  width="100%" bind_text="display_message" style_text_color="#text_muted" long_mode="dots" hidden="true">
--        <bind_flag_if_eq subject="display_message_visible" flag="hidden" ref_value="0"/>
--      </text_small>
-       <lv_obj name="ps_checklist_dots"
-               width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
-               style_pad_gap="#space_xs" scrollable="false">
++<component>
++  <styles>
++    <style name="step_done" text_color="#success"/>
++    <style name="step_current" text_color="#warning"/>
++    <style name="step_upcoming" text_color="#text_muted"/>
++    <style name="dot_done" bg_color="#success"/>
++    <style name="dot_current" bg_color="#warning"/>
++    <style name="dot_upcoming" bg_color="#text_subtle"/>
++    <style name="list_solid" bg_opa="255"/>
++    <style name="list_clear" bg_opa="0"/>
++    <style name="text_pill" bg_color="#card_bg" bg_opa="255" radius="32767" pad_left="#space_xs" pad_right="#space_xs"/>
++  </styles>
++  <view extends="lv_obj"
++        width="100%" height="100%" style_bg_color="#card_bg" style_border_width="0" style_radius="#border_radius"
++        style_clip_corner="true" style_pad_all="#space_sm" scrollable="false" clickable="false">
++    <bind_style_if name="list_solid" cond="print_has_thumbnail ne 0 or gcode_viewer_mode eq 0"/>
++    <bind_style_if name="list_clear" cond="print_has_thumbnail eq 0 and gcode_viewer_mode gt 0"/>
++    <!-- The thumbnail, large and dim on the right so the list reads over it,
++         and the fade that runs it out under the list from the left. A print
++         without a thumbnail of its own shows no picture rather than the
++         stand-in, which is a different model. -->
++    <lv_image name="ps_checklist_thumbnail"
++              width="65%" height="100%" ignore_layout="true" align="right_mid" bind_src="print_thumbnail_path"
++              inner_align="contain" style_image_opa="80" clickable="false">
++      <bind_flag_if_eq subject="print_has_thumbnail" flag="hidden" ref_value="0"/>
++    </lv_image>
++    <lv_obj name="ps_checklist_fade"
++            width="75%" height="100%" ignore_layout="true" align="left_mid" style_bg_color="#card_bg"
++            style_bg_grad_color="#card_bg" style_bg_grad_dir="hor" style_bg_main_opa="255" style_bg_grad_opa="0"
++            style_bg_main_stop="120" style_bg_grad_stop="255" style_border_width="0" style_radius="0" style_pad_all="0"
++            scrollable="false" clickable="false">
++      <bind_flag_if_eq subject="print_has_thumbnail" flag="hidden" ref_value="0"/>
++    </lv_obj>
++
++    <!-- The list. -->
++    <lv_obj name="ps_checklist_list"
++            width="100%" height="100%" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="column"
++            style_pad_gap="#space_xxs" scrollable="false" clickable="false">
++      <bind_flag_if_eq subject="ps_checklist_compact" flag="hidden" ref_value="1"/>
++      <lv_obj width="100%"
++              height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
++              style_flex_cross_place="center" style_pad_gap="#space_xs" scrollable="false">
++        <text_small name="ps_checklist_file"
++                    bind_text="print_display_filename" style_text_color="#text" long_mode="dots" style_max_width="70%">
++          <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++        </text_small>
++        <text_small name="ps_checklist_preparing"
++                    text="preparing" style_text_color="#text_muted" long_mode="dots" style_max_width="30%">
++          <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++        </text_small>
++      </lv_obj>
++      <repeat count="8">
++        <lv_obj name="ps_step_row_${i}"
++                width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
++                style_flex_cross_place="center" style_pad_gap="#space_xs" scrollable="false">
++          <bind_flag_if cond="ps_step_count le ${i}" flag="hidden"/>
++          <lv_obj width="#spinner_xs"
++                  height="#spinner_xs" style_pad_all="0" style_bg_opa="0" style_border_width="0" scrollable="false">
++            <icon src="check_circle" size="xs" variant="success" align="center">
++              <bind_flag_if_not_eq subject="ps_step_${i}_status" flag="hidden" ref_value="0"/>
++            </icon>
++            <spinner size="xs" align="center" style_arc_color-indicator="#warning">
++              <bind_flag_if_not_eq subject="ps_step_${i}_status" flag="hidden" ref_value="1"/>
++            </spinner>
++            <lv_obj width="70%"
++                    height="70%" align="center" style_radius="32767" style_bg_opa="0" style_border_width="1"
++                    style_border_color="#text_muted" style_pad_all="0" scrollable="false">
++              <bind_flag_if_not_eq subject="ps_step_${i}_status" flag="hidden" ref_value="2"/>
++            </lv_obj>
++          </lv_obj>
++          <lv_obj width="0"
++                  height="content" flex_grow="1" style_pad_all="0" style_bg_opa="0" style_border_width="0"
++                  scrollable="false" clickable="false">
++            <text_small name="ps_step_name_${i}" bind_text="ps_step_${i}_name" long_mode="dots" style_max_width="100%">
++              <bind_style_if_eq name="step_done" subject="ps_step_${i}_status" ref_value="0"/>
++              <bind_style_if_eq name="step_current" subject="ps_step_${i}_status" ref_value="1"/>
++              <bind_style_if_eq name="step_upcoming" subject="ps_step_${i}_status" ref_value="2"/>
++              <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++            </text_small>
++          </lv_obj>
++          <text_small name="ps_step_time_${i}" bind_text="ps_step_${i}_time">
++            <bind_style_if_eq name="step_done" subject="ps_step_${i}_status" ref_value="0"/>
++            <bind_style_if_eq name="step_current" subject="ps_step_${i}_status" ref_value="1"/>
++            <bind_style_if_eq name="step_upcoming" subject="ps_step_${i}_status" ref_value="2"/>
++            <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++          </text_small>
++        </lv_obj>
++      </repeat>
++    </lv_obj>
++
++    <!-- The compact form: file and step N of M, the current step, its countdown, a dot per step. -->
++    <lv_obj name="ps_checklist_compact"
++            width="100%" height="100%" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="column"
++            style_pad_gap="#space_xs" scrollable="false" clickable="false" hidden="true">
++      <bind_flag_if_eq subject="ps_checklist_compact" flag="hidden" ref_value="0"/>
++      <text_small name="ps_checklist_compact_file"
++                  style_max_width="100%" bind_text="print_display_filename" style_text_color="#text_muted"
++                  long_mode="dots">
++        <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++      </text_small>
++      <text_small name="ps_checklist_position"
++                  style_max_width="100%" bind_text="ps_step_position_text" style_text_color="#text_muted"
++                  long_mode="dots">
++        <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++      </text_small>
++      <text_body name="ps_checklist_current"
++                 style_max_width="100%" bind_text="ps_step_current_name" style_text_color="#warning" long_mode="wrap">
++        <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++      </text_body>
++      <text_small name="ps_checklist_current_time" bind_text="ps_step_current_time" style_text_color="#warning">
++        <bind_style_if_eq name="text_pill" subject="print_has_thumbnail" ref_value="0"/>
++      </text_small>
++      <lv_obj name="ps_checklist_dots"
++              width="100%" height="content" style_pad_all="0" style_bg_opa="0" style_border_width="0" flex_flow="row"
++              style_pad_gap="#space_xs" scrollable="false">
++        <repeat count="8">
++          <lv_obj width="#space_sm"
++                  height="#space_sm" style_radius="32767" style_bg_opa="255" style_border_width="0" style_pad_all="0"
++                  scrollable="false">
++            <bind_flag_if cond="ps_step_count le ${i}" flag="hidden"/>
++            <bind_style_if_eq name="dot_done" subject="ps_step_${i}_status" ref_value="0"/>
++            <bind_style_if_eq name="dot_current" subject="ps_step_${i}_status" ref_value="1"/>
++            <bind_style_if_eq name="dot_upcoming" subject="ps_step_${i}_status" ref_value="2"/>
++          </lv_obj>
++        </repeat>
++      </lv_obj>
++    </lv_obj>
++  </view>
++</component>

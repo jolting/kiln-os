@@ -9,7 +9,7 @@ and Creator 5 Pro. What is the Creator 5's own so far:
 | Device profile | `device.toml`, in kiln-port-kit's format (`docs/creator5/port-kit.md`); `post-build.sh` installs it as `/usr/share/kiln/device.toml` |
 | Images | `post-image.sh`: the root images only (`rootfs.squashfs`, `.ext4`, `.tar`), no USB test stick files; the update and install files are a release's (`tools/release.sh --printer creator5`) |
 | Updates | `os-update`: the Update button's installer, `/usr/lib/kiln/device/os-update`, for `ad5x-update` and the recovery OS (`docs/creator5/recovery-os.md`) |
-| Printer choice | `BR2_KILN_PRINTER_CREATOR5`: HelixScreen with `HELIX_KILN_CREATOR5`, the Creator 5's pictures |
+| Printer choice | `BR2_KILN_PRINTER_CREATOR5`: HelixScreen's pictures of the Creator 5 (the program is every printer's) |
 | Patches | `patches/shared`, then `patches/creator5` (HelixScreen: the setup wizard, the recovery rows, presets, model, home layout; `docs/creator5/screen.md`) |
 | HelixScreen's first settings | `rootfs-overlay/usr/share/ad5x/helixscreen-settings.json`: HelixScreen's `creator5` preset, the type FlashForge Creator 5 (its picture and name), the panel turned 90 degrees, no touch range. On a 5 Pro the type follows `kiln-model` at the first start (patch 0122), and its picture, name and preset with it |
 | 6.6 kernel | `kernel-ingenic66` `BOARD=creator5`: `creator5.dts`, `creator5.config`, the 480x800 KX070 panel |

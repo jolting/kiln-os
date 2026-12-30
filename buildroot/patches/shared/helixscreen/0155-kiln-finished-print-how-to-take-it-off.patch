@@ -12,16 +12,16 @@ the print every time.
 Upstream-Status: Inappropriate [Kiln-specific]
 ---
  include/ui_print_completion_modal.h             |  3 ++
- src/ui/print/ui_print_completion_modal.cpp      | 50 +++++++++++++++++++++++++
+ src/ui/print/ui_print_completion_modal.cpp      | 51 +++++++++++++++++++++++++
  tests/unit/test_print_completion.cpp            | 10 +++++
  translations/en.yml                             |  2 +
  translations/ru.yml                             |  2 +
  ui_xml/components/print_status_preview_card.xml |  6 +++
  ui_xml/print_completion_modal.xml               |  6 +++
- 7 files changed, 79 insertions(+)
+ 7 files changed, 80 insertions(+)
 
 diff --git a/include/ui_print_completion_modal.h b/include/ui_print_completion_modal.h
-index 0256518..3bae7e1 100644
+index 0256518f..3bae7e19 100644
 --- a/include/ui_print_completion_modal.h
 +++ b/include/ui_print_completion_modal.h
 @@ -32,6 +32,9 @@ struct CompletionStats {
@@ -35,10 +35,16 @@ index 0256518..3bae7e1 100644
   * @brief Build the completion modal's stat strings
   *
 diff --git a/src/ui/print/ui_print_completion_modal.cpp b/src/ui/print/ui_print_completion_modal.cpp
-index 3a2fb8d..9208fe9 100644
+index 3a2fb8d3..6f94f4a7 100644
 --- a/src/ui/print/ui_print_completion_modal.cpp
 +++ b/src/ui/print/ui_print_completion_modal.cpp
-@@ -8,7 +8,9 @@
+@@ -3,12 +3,15 @@
+ 
+ #include "ui_print_completion_modal.h"
+ 
++#include "kiln_device.h"
+ #include "ui_confetti.h"
+ #include "ui_modal.h"
  #include "ui_widget_ref.h"
  
  #include "app_globals.h"
@@ -48,7 +54,7 @@ index 3a2fb8d..9208fe9 100644
  #include "display_format.h"
  #include "display_settings_manager.h"
  #include "format_utils.h"
-@@ -16,8 +18,10 @@
+@@ -16,8 +19,10 @@
  #include "print_cost_service.h"
  #include "printer_print_state.h"
  #include "printer_state.h"
@@ -59,7 +65,7 @@ index 3a2fb8d..9208fe9 100644
  #include <spdlog/spdlog.h>
  
  #include <cstdio>
-@@ -47,6 +51,12 @@ static helix::Subject s_layers_subject;
+@@ -47,6 +52,12 @@ static helix::Subject s_layers_subject;
  static char s_filament_buf[64];
  static helix::Subject s_filament_subject;
  
@@ -72,7 +78,7 @@ index 3a2fb8d..9208fe9 100644
  static char s_cost_buf[48];
  static helix::Subject s_cost_subject;
  
-@@ -67,6 +77,8 @@ void init_print_completion_subjects() {
+@@ -67,6 +78,8 @@ void init_print_completion_subjects() {
          s_has_filament_subject.init_int(1);
          s_cost_subject.init_string(s_cost_buf, nullptr, sizeof(s_cost_buf), "");
          s_has_cost_subject.init_int(0);
@@ -81,33 +87,33 @@ index 3a2fb8d..9208fe9 100644
  
          s_subjects.publish("print_completion_title", &s_title_subject);
          s_subjects.publish("print_completion_filename", &s_filename_subject);
-@@ -78,9 +90,47 @@ void init_print_completion_subjects() {
+@@ -78,9 +91,47 @@ void init_print_completion_subjects() {
          s_subjects.publish("print_completion_has_filament", &s_has_filament_subject);
          s_subjects.publish("print_completion_cost", &s_cost_subject);
          s_subjects.publish("print_completion_has_cost", &s_has_cost_subject);
 +        s_subjects.publish("print_completion_plate", &s_plate_subject);
 +        s_subjects.publish("print_completion_has_plate", &s_has_plate_subject);
-+#if defined(HELIX_KILN_CREATOR5)
 +        // Not on the AD5X, where it covers the print's picture. The bed is
 +        // followed all the time: the Print Status page shows this too
-+        lv_subject_set_int(&s_has_plate_subject, 1);
-+        auto& temps = get_printer_state().temperature_state();
-+        static int s_owner = 0;
-+        SubjectLifetime lifetime;
-+        lv_subject_t* bed = temps.get_bed_temp_subject(lifetime);
-+        s_bed_observer = helix::ui::observe<int>(
-+            bed, &s_owner,
-+            [](int*, int deci) {
-+                // whole degrees: the text changes with those alone
-+                static int s_shown = -1000;
-+                const int whole = (deci + 5) / 10;
-+                if (whole != s_shown && s_plate_subject.is_live()) {
-+                    s_shown = whole;
-+                    lv_subject_set_string(&s_plate_subject, plate_advice(whole).c_str());
-+                }
-+            },
-+            lifetime);
-+#endif
++        if (kiln::device_id() == "creator5") {
++            lv_subject_set_int(&s_has_plate_subject, 1);
++            auto& temps = get_printer_state().temperature_state();
++            static int s_owner = 0;
++            SubjectLifetime lifetime;
++            lv_subject_t* bed = temps.get_bed_temp_subject(lifetime);
++            s_bed_observer = helix::ui::observe<int>(
++                bed, &s_owner,
++                [](int*, int deci) {
++                    // whole degrees: the text changes with those alone
++                    static int s_shown = -1000;
++                    const int whole = (deci + 5) / 10;
++                    if (whole != s_shown && s_plate_subject.is_live()) {
++                        s_shown = whole;
++                        lv_subject_set_string(&s_plate_subject, plate_advice(whole).c_str());
++                    }
++                },
++                lifetime);
++        }
      });
  }
  
@@ -130,7 +136,7 @@ index 3a2fb8d..9208fe9 100644
                                         int filament_mm) {
      CompletionStats out;
 diff --git a/tests/unit/test_print_completion.cpp b/tests/unit/test_print_completion.cpp
-index ca1aa8c..e9df105 100644
+index ca1aa8c7..e9df105a 100644
 --- a/tests/unit/test_print_completion.cpp
 +++ b/tests/unit/test_print_completion.cpp
 @@ -666,3 +666,13 @@ TEST_CASE("began_new_job is the edge into a job, never a continuation",
@@ -148,27 +154,27 @@ index ca1aa8c..e9df105 100644
 +    CHECK(helix::plate_advice(31.0).find("back before the next print") != std::string::npos);
 +}
 diff --git a/translations/en.yml b/translations/en.yml
-index 013afdc..0457652 100644
+index 937d9270..8e0d5121 100644
 --- a/translations/en.yml
 +++ b/translations/en.yml
-@@ -7929,3 +7929,5 @@ translations:
+@@ -7932,3 +7932,5 @@ translations:
    '{} mm farther than at the start': '{} mm farther than at the start'
    'The tower did not start: {}': 'The tower did not start: {}'
    'Shutting down. Wait 30 seconds, then switch the printer off.': 'Shutting down. Wait 30 seconds, then switch the printer off.'
 +  'Lift the build plate off and bend it a little: the print comes loose. Put the plate back before the next print.': 'Lift the build plate off and bend it a little: the print comes loose. Put the plate back before the next print.'
 +  'The build plate is still {}. Let it cool to about {}, then lift it off and bend it a little: the print comes loose. Put the plate back before the next print.': 'The build plate is still {}. Let it cool to about {}, then lift it off and bend it a little: the print comes loose. Put the plate back before the next print.'
 diff --git a/translations/ru.yml b/translations/ru.yml
-index 91f3845..acefa97 100644
+index 70b2f910..00efea3c 100644
 --- a/translations/ru.yml
 +++ b/translations/ru.yml
-@@ -7977,3 +7977,5 @@ translations:
+@@ -7980,3 +7980,5 @@ translations:
    '{} mm farther than at the start': 'на {} мм дальше, чем в начале'
    'The tower did not start: {}': 'Башня не запустилась: {}'
    'Shutting down. Wait 30 seconds, then switch the printer off.': 'Выключение. Подождите 30 секунд, затем выключите принтер.'
 +  'Lift the build plate off and bend it a little: the print comes loose. Put the plate back before the next print.': 'Снимите печатную пластину и слегка согните её: деталь отделится. Верните пластину перед следующей печатью.'
 +  'The build plate is still {}. Let it cool to about {}, then lift it off and bend it a little: the print comes loose. Put the plate back before the next print.': 'Печатная пластина ещё {}. Дайте ей остыть примерно до {}, затем снимите её и слегка согните: деталь отделится. Верните пластину перед следующей печатью.'
 diff --git a/ui_xml/components/print_status_preview_card.xml b/ui_xml/components/print_status_preview_card.xml
-index e1449d8..395e4ef 100644
+index e1449d88..395e4ef6 100644
 --- a/ui_xml/components/print_status_preview_card.xml
 +++ b/ui_xml/components/print_status_preview_card.xml
 @@ -132,6 +132,12 @@
@@ -185,7 +191,7 @@ index e1449d8..395e4ef 100644
  
      <!-- PRINT CANCELLED OVERLAY: shown via show_cancelled_overlay (see COMPLETE above). -->
 diff --git a/ui_xml/print_completion_modal.xml b/ui_xml/print_completion_modal.xml
-index 1b70ca2..1da93c7 100644
+index 1b70ca24..1da93c79 100644
 --- a/ui_xml/print_completion_modal.xml
 +++ b/ui_xml/print_completion_modal.xml
 @@ -62,6 +62,12 @@

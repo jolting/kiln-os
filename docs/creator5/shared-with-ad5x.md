@@ -34,7 +34,7 @@ Three words are used throughout:
 | Stock calibration import | Shared tool, per-printer sources | `tools/ad5x_unit_cfg.py` (`ad5x-unit-cfg`, `--printer creator5`), run by `S05ad5x-data` on the AD5X and `S05kiln-data` on the Creator 5 |
 | Moonraker components and API | Shared, AD5X features hidden elsewhere | `moonraker/components/kiln_os.py`, `kiln_lanes.py` |
 | Plugins | Shared system, per-printer config section and fit | `klipper/common/extras/ad5x_plugins.py` (`[ad5x_plugins]` / `[kiln_plugins]`), `device.json`, `S68ad5x-update-agent`'s device mode ([plugins.md](plugins.md)) |
-| HelixScreen | Shared build, per-printer define, patches and settings | `helixscreen.mk`, `patches/*/helixscreen`, `board/creator5/helixscreen-settings.json` |
+| HelixScreen | One program with every printer's patches, per-printer settings and pictures | `helixscreen.mk`, `patches/*/helixscreen`, `board/creator5/helixscreen-settings.json` |
 | Klipper host (config, modules) | Shared install step, per-printer modules and config | `klipper.mk`; `klipper/common/extras/` vs `klipper/ad5x/`, `klipper/creator5/` |
 | MCU firmware (boards) | Per printer configs and patches, shared Klipper source and toolchain lookup | `klipper/mcu-configs/`, `tools/build_mcu.sh --printer`, `tools/arm_toolchain.sh` |
 | Tests | Some on both, most on one | `tools/test_*` |
@@ -73,7 +73,7 @@ A choice in `buildroot/Config.in` (`ad5x` or `creator5`). Its users:
 | File | What it switches |
 |---|---|
 | `buildroot/package/ad5x-kernel66/ad5x-kernel66.mk` | `BOARD=` for `kernel-ingenic66/build.sh` |
-| `buildroot/package/helixscreen/helixscreen.mk` | `-DHELIX_KILN_<PRINTER>`; printer and filament-unit pictures installed |
+| `buildroot/package/helixscreen/helixscreen.mk` | printer and filament-unit pictures installed |
 | `buildroot/package/klipper/klipper.mk` | a post-install step that installs `klipper/<printer>/extras/*.py` (Creator 5 only; the AD5X gets no extra step) |
 | `buildroot/board/common/post-build.sh` | os-release `VERSION_CODENAME` (`AD5X` or `Creator5`) |
 
@@ -103,13 +103,13 @@ each folder's `<package>/` patches in name order, folder after folder. Counts:
 
 | Package | `shared/` | `ad5x/` | `creator5/` |
 |---|---:|---:|---:|
-| helixscreen | 76 | 48 | 4 |
-| moonraker | 13 | 0 | 0 |
-| klipper | 10 | 0 | 2 |
+| helixscreen (every build applies all of them) | 113 | 53 | 19 |
+| moonraker | 17 | 0 | 0 |
+| klipper | 12 | 0 | 4 |
 | python-serial | 1 | 0 | 0 |
 | python-streaming-form-data | 1 | 0 | 0 |
 | ustreamer | 1 | 0 | 0 |
-| **Total** | **102** | **48** | **6** |
+| **Total** | **145** | **53** | **23** |
 
 The Creator 5's Klipper host patches:
 
@@ -129,19 +129,15 @@ Rules from `buildroot/patches/README.md`:
 - Strings are shared: a printer patch's strings go in `shared/` as `NNNN-name-strings.patch`.
 - Numbers record when a patch was written; folders decide the apply order. A new patch takes the
   next free number in its series, whatever its folder.
-- **HelixScreen is folder-order only.** The AD5X's HelixScreen patches were rebased onto the
-  whole shared series when it was split, so they apply only after all of `shared/`
-  (`FOLDER_ORDER_ONLY` in `tools/check_patch_order.py`). Other series give the same tree in
-  either order.
+- **HelixScreen's folders are all applied in every build**, `shared/`, `ad5x/`, then
+  `creator5/`: it is one program for every printer. They apply in folder order only
+  (`FOLDER_ORDER_ONLY` in `tools/check_patch_order.py`).
 
 `tools/check_patch_order.py` checks the numbering of every series; `--apply SERIES SOURCE`
 applies one in both orders and compares the trees.
 
-In HelixScreen, 13 of the 76 shared patches carry AD5X-only parts behind `#ifdef HELIX_KILN_AD5X`
-(Moonraker warnings, the tour, eMMC and processor rows, boot into recovery, Extended memory,
-return to Flashforge, and others). Six AD5X-folder patches use the same define. Two Creator 5
-patches use `HELIX_KILN_CREATOR5`: `0122` (the type follows `kiln-model`) and `0124` (Kiln's
-tool change module as a tool changer of its own).
+HelixScreen is one program for every printer (`buildroot/patches/README.md`):
+what only one of them has, it asks the printer's description or Klipper at run time.
 
 ### MCU firmware
 
@@ -289,10 +285,10 @@ plugins fit:
 
 ## HelixScreen
 
-- **Build**: one `helixscreen.mk`. `HELIX_KILN` on both; `HELIX_KILN_AD5X` or `HELIX_KILN_CREATOR5`
-  from `BR2_KILN_PRINTER`. Pictures: `flashforge-adventurer-5x*` and `ad5x_ifs`, or
+- **Build**: one `helixscreen.mk`. `HELIX_KILN` on both, no define for the printer. Pictures, by
+  `BR2_KILN_PRINTER`: `flashforge-adventurer-5x*` and `ad5x_ifs`, or
   `flashforge-creator-5*` and none.
-- **Patches**: 76 shared, 48 AD5X, 4 Creator 5 (`0127` presets and Kiln objects, `0122` type
+- **Patches**: `shared/`, `ad5x/` and `creator5/`, all applied in every build (the Creator 5's first four: `0127` presets and Kiln objects, `0122` type
   follows `kiln-model`, `0123` home layout and nozzle temperatures, `0124` Kiln's
   `creator5_toolchange` as a tool changer of its own).
 - **Settings seed**: `S70helixscreen` copies `/usr/share/ad5x/helixscreen-settings.json` on a
@@ -377,7 +373,7 @@ Creator 5 only. `tools/test_creator5_simplefoc.sh` finds the Arm toolchain with 
 
 | Difference | Why |
 |---|---|
-| AD5X code behind `#ifdef HELIX_KILN_AD5X` in 13 shared HelixScreen patches | A shared patch must build without any printer's folder (`buildroot/patches/README.md`). AD5X-only parts of a shared change stay in the shared patch behind the define |
+| AD5X-only pages of HelixScreen in every printer's program | One program serves every printer; it shows them where the printer's description or Klipper says they fit (`helix::kiln::has()`, `buildroot/patches/README.md`) |
 | The Creator 5's MCU firmware version string differs from the AD5X's | The version comes from the patch chain. The AD5X's must stay `v0.13.0-807-gf3371004a` (its dictionaries and firmware files are keyed by it), so Creator 5 patches go in `creator5/` and change only the Creator 5's chain |
 | An empty or missing printer patch folder | Skipped: `kernel-ingenic66/build.sh` (no `ad5x/` or `creator5/` there), `tools/build_mcu.sh` and Buildroot apply what exists |
 

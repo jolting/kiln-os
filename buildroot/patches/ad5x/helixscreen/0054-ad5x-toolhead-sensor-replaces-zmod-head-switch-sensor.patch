@@ -13,7 +13,7 @@ pointed at a sensor that does not exist. The preset's own merge at every
 start (Migration 1, a missing preset sensor is added again) would also
 bring it back after any fix to settings.json alone.
 
-On Kiln OS builds (HELIX_KILN_AD5X):
+On an AD5X (helix::kiln::device_id()):
 
 - at every load of settings.json, an AD5X printer's head_switch_sensor
   entry becomes toolhead with its role and switch; when toolhead is
@@ -28,9 +28,14 @@ Other printers and other builds are unchanged.
 Upstream: not applicable (AD5X OS specific)
 
 ---
+ include/config_migrations.h                 |  15 ++++
+ src/settings/config.cpp                     |  13 +++
+ src/settings/config_migrations.cpp          | 101 ++++++++++++++++++++++
+ tests/unit/test_config_kiln_head_sensor.cpp | 128 ++++++++++++++++++++++++++++
+ 4 files changed, 257 insertions(+)
 
 diff --git a/include/config_migrations.h b/include/config_migrations.h
-index 5aeae9b418..5c124aca63 100644
+index 5aeae9b4..301566fd 100644
 --- a/include/config_migrations.h
 +++ b/include/config_migrations.h
 @@ -36,4 +36,19 @@ int migrated_scroll_throw(int stored, int platform_default);
@@ -49,48 +54,53 @@ index 5aeae9b418..5c124aca63 100644
 +/// Kiln OS: kiln_rename_ad5x_head_sensor() for every AD5X printer in a settings
 +/// document (by its preset or saved type). Not a versioned migration: it runs at
 +/// every load, so a name that comes back (an old backup, a zMod-era file) goes
-+/// again. Called only on HELIX_KILN_AD5X builds. @return true if anything changed
++/// again. Called only on Kiln OS's AD5X. @return true if anything changed
 +bool kiln_migrate_ad5x_head_sensor(json& config);
 +
  } // namespace helix::config::detail
 diff --git a/src/settings/config.cpp b/src/settings/config.cpp
-index 92ba408b37..5817b89e09 100644
+index 2c93d6a9..84267f15 100644
 --- a/src/settings/config.cpp
 +++ b/src/settings/config.cpp
-@@ -1135,6 +1135,14 @@ void Config::init(const std::string& config_path, LoadPolicy policy) {
+@@ -3,6 +3,7 @@
+ 
+ #include "config.h"
+ 
++#include "kiln_device.h"
+ #include "completion_alert_mode.h"
+ #include "utils/network_validation.h"
+ 
+@@ -1137,6 +1138,12 @@ void Config::init(const std::string& config_path, LoadPolicy policy) {
          config_modified = true;
      }
  
-+#if defined(HELIX_KILN_AD5X)
 +    // Kiln OS: the AD5X toolhead sensor is `filament_switch_sensor toolhead`,
 +    // not zMod's head_switch_sensor (printers moved from zMod, upstream's preset).
-+    if (!from_newer_build && kiln_migrate_ad5x_head_sensor(data)) {
++    if (!from_newer_build && kiln::device_id() == "ad5x" && kiln_migrate_ad5x_head_sensor(data)) {
 +        config_modified = true;
 +    }
-+#endif
 +
      // log_level intentionally NOT migrated - absence allows test_mode fallback
  
      // Ensure display section exists with defaults
-@@ -1714,6 +1722,13 @@ std::optional<json> load_preset(const std::string& preset_name, bool report_fail
+@@ -1716,6 +1723,12 @@ std::optional<json> load_preset(const std::string& preset_name, bool report_fail
          }
          return std::nullopt;
      }
-+#if defined(HELIX_KILN_AD5X)
 +    // Kiln OS: the preset's head_switch_sensor is `toolhead` here, or the
 +    // sensor migration would add it back at every start.
-+    if (preset_name == "ad5x" && preset.contains("printer") && preset["printer"].is_object()) {
++    if (kiln::device_id() == "ad5x" && preset_name == "ad5x" && preset.contains("printer") &&
++        preset["printer"].is_object()) {
 +        kiln_rename_ad5x_head_sensor(preset["printer"]);
 +    }
-+#endif
      return preset;
  }
  
 diff --git a/src/settings/config_migrations.cpp b/src/settings/config_migrations.cpp
-index a2bc7448a9..a92fa5925d 100644
+index fa2b066f..9ce51cd0 100644
 --- a/src/settings/config_migrations.cpp
 +++ b/src/settings/config_migrations.cpp
-@@ -1647,4 +1647,105 @@ int migrated_scroll_throw(int stored, int platform_default) {
+@@ -1645,4 +1645,105 @@ int migrated_scroll_throw(int stored, int platform_default) {
      return stored == 25 ? platform_default : stored;
  }
  
@@ -198,7 +208,7 @@ index a2bc7448a9..a92fa5925d 100644
  } // namespace helix::config::detail
 diff --git a/tests/unit/test_config_kiln_head_sensor.cpp b/tests/unit/test_config_kiln_head_sensor.cpp
 new file mode 100644
-index 0000000000..db19eb8326
+index 00000000..db19eb83
 --- /dev/null
 +++ b/tests/unit/test_config_kiln_head_sensor.cpp
 @@ -0,0 +1,128 @@

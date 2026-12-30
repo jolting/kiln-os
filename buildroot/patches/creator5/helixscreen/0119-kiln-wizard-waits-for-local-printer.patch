@@ -24,12 +24,16 @@ connects to it at start, wizard or not. So:
   screen stays, its subtitle reads "Waiting for the printer" (an
   existing, translated string), Back and Next are held, and a 250 ms
   timer moves on to the first step after Connection by itself once the
-  client is CONNECTED. The step is taken from the skip vector at that
+  client is CONNECTED and Klipper's objects are known: which steps come
+  after it goes by them (the nozzle size, the tools), and Klipper can
+  still be starting when Moonraker answers. The step is taken from the skip vector at that
   moment, since the connection can change it (detection, discovered
   hardware), with the filament step's single-sensor auto-config as Next
   does it.
 - Fallback: when the client gives up (FAILED, its 60 s reconnect
-  limit) or after 90 s, the wizard goes on without the printer, as
+  limit), after 90 s without a connection or 90 s more without the
+  hardware, or when Klipper stays in an error for 10 s
+  (wizard_printer_wait()), the wizard goes on without the printer, as
   upstream's escape hatches allow; the steps after it work without one
   and the home screen shows the connection state. No host or port form
   in any case.
@@ -45,9 +49,15 @@ without it.
 Upstream: not applicable (Kiln OS specific)
 
 ---
+ include/ui_wizard_connection.h        |   7 ++
+ include/wizard_step_logic.h           |  31 +++++++
+ src/settings/wizard_step_logic.cpp    |  21 +++++
+ src/ui/wizard/ui_wizard.cpp           | 152 ++++++++++++++++++++++++++++++++++
+ tests/unit/test_wizard_step_logic.cpp | 100 ++++++++++++++++++++++
+ 5 files changed, 311 insertions(+)
 
 diff --git a/include/ui_wizard_connection.h b/include/ui_wizard_connection.h
-index 4f6b44d636..371636c20d 100644
+index 4f6b44d6..371636c2 100644
 --- a/include/ui_wizard_connection.h
 +++ b/include/ui_wizard_connection.h
 @@ -76,7 +76,14 @@ class WizardConnectionStep : public helix::wizard::Step {
@@ -66,10 +76,10 @@ index 4f6b44d636..371636c20d 100644
  
      /// Auto-probe state for localhost detection
 diff --git a/include/wizard_step_logic.h b/include/wizard_step_logic.h
-index b0afa413da..372df4dc33 100644
+index b0afa413..387df775 100644
 --- a/include/wizard_step_logic.h
 +++ b/include/wizard_step_logic.h
-@@ -163,4 +163,13 @@ std::optional<wizard::StepId> wizard_prev(wizard::StepId, const std::vector<Step
+@@ -163,4 +163,35 @@ std::optional<wizard::StepId> wizard_prev(wizard::StepId, const std::vector<Step
  /// True if there is no visible entry after `current`.
  bool wizard_is_last(wizard::StepId, const std::vector<StepSkip>&);
  
@@ -82,12 +92,34 @@ index b0afa413da..372df4dc33 100644
 +bool wizard_passes_connection(std::optional<wizard::StepId> from, wizard::StepId to,
 +                              const std::vector<StepSkip>& steps);
 +
++/// Kiln OS: what the wizard's wait for the printer knows, one look at a time
++struct PrinterWait {
++    bool connected = false;      ///< Moonraker answers
++    bool gave_up = false;        ///< the client stopped trying to connect
++    bool hardware_found = false; ///< Klipper's objects are known (discovery ran)
++    bool klipper_error = false;  ///< Klipper stopped with an error at its start
++    uint32_t waited_ms = 0;      ///< since the wait began, or since it connected
++    uint32_t error_ms = 0;       ///< how long klipper_error has been so
++};
++
++enum class PrinterWaitResult { Wait, Ready, WithoutPrinter };
++
++/// The longest wait for the connection, and again for the hardware after it
++inline constexpr uint32_t kPrinterWaitMs = 90000;
++/// A Klipper error can be gone after a restart (boards still starting)
++inline constexpr uint32_t kPrinterWaitErrorMs = 10000;
++
++/// Whether the wizard goes on past Connection. Connected is not enough: the
++/// steps after it (the nozzle size, the tools) are skipped or shown by what
++/// Klipper has, and Klipper can still be starting when Moonraker answers.
++PrinterWaitResult wizard_printer_wait(const PrinterWait& wait);
++
  } // namespace helix
 diff --git a/src/settings/wizard_step_logic.cpp b/src/settings/wizard_step_logic.cpp
-index 6169a99f61..7f7a43fecc 100644
+index 6169a99f..b99c6eb7 100644
 --- a/src/settings/wizard_step_logic.cpp
 +++ b/src/settings/wizard_step_logic.cpp
-@@ -196,6 +196,16 @@ bool wizard_is_last(wizard::StepId current, const std::vector<StepSkip>& steps)
+@@ -196,6 +196,27 @@ bool wizard_is_last(wizard::StepId current, const std::vector<StepSkip>& steps)
      return wizard_next(current, steps) == std::nullopt;
  }
  
@@ -101,14 +133,38 @@ index 6169a99f61..7f7a43fecc 100644
 +    return !from || index_of(*from, steps) < conn;
 +}
 +
++PrinterWaitResult wizard_printer_wait(const PrinterWait& wait) {
++    if (wait.connected && wait.hardware_found) {
++        return PrinterWaitResult::Ready;
++    }
++    if ((!wait.connected && wait.gave_up) || wait.waited_ms >= kPrinterWaitMs ||
++        (wait.connected && wait.klipper_error && wait.error_ms >= kPrinterWaitErrorMs)) {
++        return PrinterWaitResult::WithoutPrinter;
++    }
++    return PrinterWaitResult::Wait;
++}
++
  std::vector<wizard::StepId> wizard_deferred_hardware_steps(const std::vector<StepSkip>& steps) {
      // Wizard order. PrinterIdentify leads: the model pick drives the preset that
      // the pickers behind it are collapsed by, so re-running the hardware steps
 diff --git a/src/ui/wizard/ui_wizard.cpp b/src/ui/wizard/ui_wizard.cpp
-index 2a32eb1d0f..c2418cff09 100644
+index 7551d888..ba7b3860 100644
 --- a/src/ui/wizard/ui_wizard.cpp
 +++ b/src/ui/wizard/ui_wizard.cpp
-@@ -591,6 +591,113 @@ lv_obj_t* ui_wizard_create_targeted(lv_obj_t* parent, std::vector<helix::wizard:
+@@ -37,9 +37,12 @@
+ #include "helix-xml/src/xml/lv_xml.h"
+ #include "i_moonraker_api.h"
+ #include "i_moonraker_client.h"
++#include "klippy_state.h"
+ #include "lvgl/lvgl.h"
+ #include "platform_info.h"
+ #include "printer_discovery.h"
++#include "printer_network_state.h"
++#include "printer_state.h"
+ #include "runtime_config.h"
+ #include "subject_managed_panel.h"
+ #include "system/crash_handler.h"
+@@ -591,6 +594,145 @@ lv_obj_t* ui_wizard_create_targeted(lv_obj_t* parent, std::vector<helix::wizard:
      return root;
  }
  
@@ -119,21 +175,39 @@ index 2a32eb1d0f..c2418cff09 100644
 +// be starting when Next is tapped (over 10 s on a Creator 5 running from a USB
 +// stick), and the steps after it expect a connected printer. The screen stays
 +// as it is with "Waiting for the printer" as its subtitle, Back and Next are
-+// held, and the move goes on by itself at CONNECTED. It also goes on when the
-+// client gives up (FAILED) or after kKilnWaitMs: the steps after it work
-+// without the printer, and the home screen shows the connection state.
++// held, and the move goes on by itself once the printer is connected and its
++// hardware is found, as the Connection step's Next needed: which steps come
++// after it goes by what Klipper has. It also goes on without the printer when
++// the client gives up (FAILED), Klipper stays in an error or the time is up
++// (wizard_printer_wait()): the steps after it work without it, and the home
++// screen shows the connection state.
 +static void ui_wizard_maybe_auto_configure_single_sensor(const helix::wizard::StepContext& ctx);
 +
 +namespace {
-+constexpr uint32_t kKilnWaitMs = 90000;
 +lv_timer_t* s_kiln_wait_timer = nullptr;
 +uint32_t s_kiln_wait_started = 0;
-+// The wait ended without a connection: the next move past Connection goes on
++bool s_kiln_wait_connected = false;
++uint32_t s_kiln_error_since = 0;
++bool s_kiln_error = false;
++// The wait ended without the printer: the next move past Connection goes on
 +bool s_kiln_wait_over = false;
 +
 +ConnectionState kiln_connection_state() {
 +    IMoonrakerClient* client = get_moonraker_client();
 +    return client ? client->get_connection_state() : ConnectionState::DISCONNECTED;
++}
++
++/// The printer as it is now, without the times
++helix::PrinterWait kiln_printer_now() {
++    helix::PrinterWait now;
++    const ConnectionState state = kiln_connection_state();
++    now.connected = state == ConnectionState::CONNECTED;
++    now.gave_up = state == ConnectionState::FAILED;
++    now.hardware_found = wizard_discovery_succeeded(get_moonraker_api());
++    now.klipper_error =
++        lv_subject_get_int(get_printer_state().network_state().get_klippy_state_subject()) ==
++        static_cast<int>(helix::KlippyState::ERROR);
++    return now;
 +}
 +
 +void kiln_wait_stop() {
@@ -145,23 +219,35 @@ index 2a32eb1d0f..c2418cff09 100644
 +
 +void kiln_wait_tick(lv_timer_t* /*timer*/) {
 +    using helix::wizard::StepId;
-+    const ConnectionState state = kiln_connection_state();
-+    const bool connected = state == ConnectionState::CONNECTED;
-+    if (!connected && state != ConnectionState::FAILED &&
-+        lv_tick_elaps(s_kiln_wait_started) < kKilnWaitMs) {
++    helix::PrinterWait now = kiln_printer_now();
++    if (now.connected && !s_kiln_wait_connected) {
++        // Klipper gets a time of its own after Moonraker
++        s_kiln_wait_connected = true;
++        s_kiln_wait_started = lv_tick_get();
++        spdlog::info("[Wizard] Kiln OS: connected, waiting for the hardware");
++    }
++    if (now.klipper_error && !s_kiln_error) {
++        s_kiln_error_since = lv_tick_get();
++    }
++    s_kiln_error = now.klipper_error;
++    now.waited_ms = lv_tick_elaps(s_kiln_wait_started);
++    now.error_ms = s_kiln_error ? lv_tick_elaps(s_kiln_error_since) : 0;
++    const helix::PrinterWaitResult result = helix::wizard_printer_wait(now);
++    if (result == helix::PrinterWaitResult::Wait) {
 +        return;
 +    }
 +    kiln_wait_stop();
 +    if (!wizard_container) {
 +        return;
 +    }
-+    if (connected) {
-+        spdlog::info("[Wizard] Kiln OS: printer connected, going on");
++    if (result == helix::PrinterWaitResult::Ready) {
++        spdlog::info("[Wizard] Kiln OS: printer connected and its hardware found, going on");
 +    } else {
-+        spdlog::warn("[Wizard] Kiln OS: no printer connection after {} ms ({}), going on "
-+                     "without it",
-+                     lv_tick_elaps(s_kiln_wait_started),
-+                     state == ConnectionState::FAILED ? "the client gave up" : "time out");
++        spdlog::warn("[Wizard] Kiln OS: {} after {} ms ({}), going on without it",
++                     now.connected ? "no hardware" : "no printer connection", now.waited_ms,
++                     now.klipper_error ? "Klipper has an error"
++                     : now.gave_up     ? "the client gave up"
++                                       : "time out");
 +        s_kiln_wait_over = true;
 +    }
 +    // The first step after Connection as it is now: the connection can change
@@ -204,7 +290,7 @@ index 2a32eb1d0f..c2418cff09 100644
 +        s_kiln_wait_over = false;
 +        return false;
 +    }
-+    if (kiln_connection_state() == ConnectionState::CONNECTED ||
++    if (helix::wizard_printer_wait(kiln_printer_now()) == helix::PrinterWaitResult::Ready ||
 +        !helix::wizard_passes_connection(current_screen_step, step, skips)) {
 +        return false;
 +    }
@@ -213,6 +299,8 @@ index 2a32eb1d0f..c2418cff09 100644
 +    navigating = true;
 +    lv_subject_set_string(&wizard_subtitle, lv_tr("Waiting for the printer"));
 +    s_kiln_wait_started = lv_tick_get();
++    s_kiln_wait_connected = false;
++    s_kiln_error = false;
 +    s_kiln_wait_timer = lv_timer_create(kiln_wait_tick, 250, nullptr);
 +    return true;
 +}
@@ -222,7 +310,7 @@ index 2a32eb1d0f..c2418cff09 100644
  void ui_wizard_navigate_to_step(helix::wizard::StepId step) {
      using helix::wizard::StepId;
      spdlog::debug("[Wizard] Navigating to step {}", helix::wizard::to_string(step));
-@@ -617,6 +724,12 @@ void ui_wizard_navigate_to_step(helix::wizard::StepId step) {
+@@ -617,6 +759,12 @@ void ui_wizard_navigate_to_step(helix::wizard::StepId step) {
          }
      }
  
@@ -235,7 +323,7 @@ index 2a32eb1d0f..c2418cff09 100644
      // Kiln OS: a forced touch step (--wizard-step 0, --calibrate-touch, the
      // hold to calibrate) is forced once: leaving it ends that, before the
      // progress below counts the steps, so later navigation and wizards skip
-@@ -950,6 +1063,10 @@ static void dismiss_wizard_container() {
+@@ -950,6 +1098,10 @@ static void dismiss_wizard_container() {
      ui_wizard_cleanup_current_screen();
      // Kiln OS: the wizard is over, so no touch step stays forced
      force_touch_calibration_step(false);
@@ -247,10 +335,10 @@ index 2a32eb1d0f..c2418cff09 100644
      // Dismiss any on-screen keyboard left over from wizard text inputs
      // (prevents stale textarea focus from wizard_connection step)
 diff --git a/tests/unit/test_wizard_step_logic.cpp b/tests/unit/test_wizard_step_logic.cpp
-index a5e0a80b32..83a5de091d 100644
+index 4f537fe1..f7b5068c 100644
 --- a/tests/unit/test_wizard_step_logic.cpp
 +++ b/tests/unit/test_wizard_step_logic.cpp
-@@ -500,3 +500,56 @@ TEST_CASE("A Connection escape hatch past discovery still holds the total hidden
+@@ -520,3 +520,103 @@ TEST_CASE("A Connection escape hatch past discovery still holds the total hidden
      // Once discovery catches up mid-run, the same step settles.
      REQUIRE(helix::wizard_total_is_settled(StepId::HeaterSelect, v, false, true));
  }
@@ -292,6 +380,53 @@ index a5e0a80b32..83a5de091d 100644
 +TEST_CASE("Kiln: without Connection in the vector nothing passes it", "[wizard][step_logic][kiln]") {
 +    std::vector<helix::StepSkip> v{{StepId::Language, false}, {StepId::Summary, false}};
 +    CHECK_FALSE(helix::wizard_passes_connection(StepId::Language, StepId::Summary, v));
++}
++
++TEST_CASE("Kiln: the wait for the printer ends with its hardware, not with the connection",
++          "[wizard][step_logic][kiln]") {
++    using helix::PrinterWait;
++    using helix::wizard_printer_wait;
++    using Result = helix::PrinterWaitResult;
++    PrinterWait w;
++    CHECK(wizard_printer_wait(w) == Result::Wait);
++    w.connected = true;
++    CHECK(wizard_printer_wait(w) == Result::Wait);
++    w.waited_ms = helix::kPrinterWaitMs - 1;
++    CHECK(wizard_printer_wait(w) == Result::Wait);
++    w.hardware_found = true;
++    CHECK(wizard_printer_wait(w) == Result::Ready);
++    // Hardware known from before, the connection gone
++    w.connected = false;
++    CHECK(wizard_printer_wait(w) == Result::Wait);
++}
++
++TEST_CASE("Kiln: the wait for the printer ends without it", "[wizard][step_logic][kiln]") {
++    using helix::PrinterWait;
++    using helix::wizard_printer_wait;
++    using Result = helix::PrinterWaitResult;
++    PrinterWait w;
++    SECTION("the client gave up") {
++        w.gave_up = true;
++        CHECK(wizard_printer_wait(w) == Result::WithoutPrinter);
++    }
++    SECTION("no connection in time") {
++        w.waited_ms = helix::kPrinterWaitMs;
++        CHECK(wizard_printer_wait(w) == Result::WithoutPrinter);
++    }
++    SECTION("no hardware in time") {
++        w.connected = true;
++        w.waited_ms = helix::kPrinterWaitMs;
++        CHECK(wizard_printer_wait(w) == Result::WithoutPrinter);
++    }
++    SECTION("a Klipper error that stays, not one that a restart ends") {
++        w.connected = true;
++        w.klipper_error = true;
++        CHECK(wizard_printer_wait(w) == Result::Wait);
++        w.error_ms = helix::kPrinterWaitErrorMs;
++        CHECK(wizard_printer_wait(w) == Result::WithoutPrinter);
++        w.hardware_found = true;
++        CHECK(wizard_printer_wait(w) == Result::Ready);
++    }
 +}
 +
 +TEST_CASE("registry: the Connection step is never shown on Kiln builds",

@@ -47,10 +47,12 @@ HELIXSCREEN_POST_EXTRACT_HOOKS += HELIXSCREEN_GIT_INIT
 # picks fbdev for now (HELIX_DISPLAY_BACKEND).
 # The vendored spdlog, not one the build host may have in /usr/include.
 # HELIX_KILN: a Kiln OS image (Kiln's own features: recovery, power through
-# Kiln's agent, Wi-Fi, web interface, ...). HELIX_KILN_AD5X or
-# HELIX_KILN_CREATOR5: the printer it is for (BR2_KILN_PRINTER), for what
-# only that printer has (the AD5X's resistive touch units, its tour, its
-# IFS firmware switch). Upstream's unified MIPS target also serves the K1.
+# Kiln's agent, Wi-Fi, web interface, ...). The program is the same for
+# every printer: what only one of them has (the AD5X's touch units and IFS,
+# the Creator 5's tools) it asks /etc/kiln/device.json, made from the
+# printer's device.toml, or Klipper (patch 0169). Only the pictures
+# installed below go by BR2_KILN_PRINTER, for their size. Upstream's
+# unified MIPS target also serves the K1.
 # CROSS_COMPILE is a bare prefix (host/bin is on PATH): libnl's configure
 # derives --host from it.
 # armv7 (BR2_arm: the Adventurer 5M, the FLSUN T1 and V400): upstream's Buildroot armv7 target
@@ -83,7 +85,6 @@ HELIXSCREEN_CFLAGS = $(HELIXSCREEN_ARCH_CFLAGS) \
 	-fno-omit-frame-pointer -funwind-tables -fmerge-all-constants -fno-ident \
 	-Wno-error=conversion -Wno-error=sign-conversion \
 	-DHELIX_RELEASE_BUILD -DHELIX_KILN \
-	-DHELIX_KILN_$(call UPPERCASE,$(call qstrip,$(BR2_KILN_PRINTER))) \
 	-I$(STAGING_DIR)/usr/include/libdrm -DHELIX_NO_LIBINPUT
 
 HELIXSCREEN_MAKE_OPTS = \
@@ -220,3 +221,10 @@ define HELIXSCREEN_INSTALL_TARGET_CMDS
 endef
 
 $(eval $(generic-package))
+
+# One program for every printer: every image's has every printer's patches, in
+# this order, not only those of BR2_GLOBAL_PATCH_DIR (patches/README.md). A new
+# printer's folder goes last. For this package's patch step alone: Buildroot's
+# pkg-patch-hash-dirs reads the variable there.
+$(HELIXSCREEN_TARGET_PATCH): private BR2_GLOBAL_PATCH_DIR = \
+	$(addprefix $(BR2_EXTERNAL_AD5X_PATH)/patches/,shared ad5x creator5)

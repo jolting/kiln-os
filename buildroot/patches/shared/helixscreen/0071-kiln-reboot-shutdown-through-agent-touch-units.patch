@@ -44,9 +44,23 @@ The functions stay shared: patch 0093 uses them.
 Upstream: not applicable (Kiln OS specific)
 
 ---
+ include/platform_info.h                          |  11 ++
+ include/touch_calibration_wrapper.h              |  15 ++
+ src/application/subject_initializer.cpp          |  10 ++
+ src/platform/input/touch_calibration_wrapper.cpp |  31 ++++
+ src/platform/platform_info.cpp                   |  18 +++
+ src/ui/panel_widgets/shutdown_widget.cpp         | 157 ++++++++++++++++++-
+ src/ui/panel_widgets/shutdown_widget.h           |  38 +++++
+ tests/unit/test_kiln_host_power.cpp              | 186 +++++++++++++++++++++++
+ tests/unit/test_kiln_touch_units.cpp             |  92 +++++++++++
+ translations/en.yml                              |   3 +
+ translations/ru.yml                              |   3 +
+ ui_xml/advanced_panel.xml                        |   7 +-
+ ui_xml/components/panel_widget_shutdown.xml      |   3 +-
+ 13 files changed, 567 insertions(+), 7 deletions(-)
 
 diff --git a/include/platform_info.h b/include/platform_info.h
-index aa2923abfe..e5d9c77921 100644
+index aa2923ab..e5d9c779 100644
 --- a/include/platform_info.h
 +++ b/include/platform_info.h
 @@ -69,6 +69,17 @@ bool firmware_supervised();
@@ -68,7 +82,7 @@ index aa2923abfe..e5d9c77921 100644
  /// by DEFAULT, so the in-app updater must stay quiet unless explicitly turned on.
  ///
 diff --git a/include/touch_calibration_wrapper.h b/include/touch_calibration_wrapper.h
-index 76d34c61e4..0741732399 100644
+index 76d34c61..b4188a9c 100644
 --- a/include/touch_calibration_wrapper.h
 +++ b/include/touch_calibration_wrapper.h
 @@ -6,6 +6,8 @@
@@ -92,7 +106,7 @@ index 76d34c61e4..0741732399 100644
 +const char* kiln_touch_units(const std::string& kernel_release);
 +
 +/// Kiln OS: whether save_touch_range() writes /input/ad5x_touch_units (the
-+/// running kernel's kiln_touch_units()). True on HELIX_KILN_AD5X builds; tests
++/// running kernel's kiln_touch_units()). True on Kiln OS's AD5X; tests
 +/// override it (nullopt: the build's answer).
 +bool kiln_touch_units_tagged();
 +void set_kiln_touch_units_tagged_for_test(std::optional<bool> on);
@@ -101,7 +115,7 @@ index 76d34c61e4..0741732399 100644
  /// Sets up ctx with the calibration data, chains to the existing read callback,
  /// and records ctx as the process-wide active calibration context (see the .cpp
 diff --git a/src/application/subject_initializer.cpp b/src/application/subject_initializer.cpp
-index af04b384e7..53995543fb 100644
+index af04b384..53995543 100644
 --- a/src/application/subject_initializer.cpp
 +++ b/src/application/subject_initializer.cpp
 @@ -122,6 +122,12 @@
@@ -129,7 +143,7 @@ index af04b384e7..53995543fb 100644
      // exist from here, so neither depends on the panel having been opened.
      helix::BedMeshState::instance().init_subjects();
 diff --git a/src/platform/input/touch_calibration_wrapper.cpp b/src/platform/input/touch_calibration_wrapper.cpp
-index 05cb08c2c5..db53c71458 100644
+index 05cb08c2..db53c714 100644
 --- a/src/platform/input/touch_calibration_wrapper.cpp
 +++ b/src/platform/input/touch_calibration_wrapper.cpp
 @@ -11,7 +11,9 @@
@@ -182,7 +196,7 @@ index 05cb08c2c5..db53c71458 100644
      if (!range.valid) {
          // Leave the numbers alone but make sure nothing reads them. A calibration
 diff --git a/src/platform/platform_info.cpp b/src/platform/platform_info.cpp
-index 66e342603f..f108e9b7d5 100644
+index 66e34260..f108e9b7 100644
 --- a/src/platform/platform_info.cpp
 +++ b/src/platform/platform_info.cpp
 @@ -112,6 +112,24 @@ bool platform_host_terminal_supported() {
@@ -211,7 +225,7 @@ index 66e342603f..f108e9b7d5 100644
  static int s_printer_embedded_override = -1;
  
 diff --git a/src/ui/panel_widgets/shutdown_widget.cpp b/src/ui/panel_widgets/shutdown_widget.cpp
-index fccc1c9741..176f82b90a 100644
+index fccc1c97..176f82b9 100644
 --- a/src/ui/panel_widgets/shutdown_widget.cpp
 +++ b/src/ui/panel_widgets/shutdown_widget.cpp
 @@ -5,6 +5,7 @@
@@ -425,7 +439,7 @@ index fccc1c9741..176f82b90a 100644
          // Moonraker's machine.shutdown brings the whole device down. Moonraker
          // with `provider: none` answers it by shelling out to sudo, which a
 diff --git a/src/ui/panel_widgets/shutdown_widget.h b/src/ui/panel_widgets/shutdown_widget.h
-index cb0a1e0e6f..5635aac785 100644
+index cb0a1e0e..5635aac7 100644
 --- a/src/ui/panel_widgets/shutdown_widget.h
 +++ b/src/ui/panel_widgets/shutdown_widget.h
 @@ -15,6 +15,7 @@
@@ -489,7 +503,7 @@ index cb0a1e0e6f..5635aac785 100644
  /// a clear made before a slow or failing request leaves a frozen black screen.
 diff --git a/tests/unit/test_kiln_host_power.cpp b/tests/unit/test_kiln_host_power.cpp
 new file mode 100644
-index 0000000000..c7bf011bd8
+index 00000000..c7bf011b
 --- /dev/null
 +++ b/tests/unit/test_kiln_host_power.cpp
 @@ -0,0 +1,186 @@
@@ -681,7 +695,7 @@ index 0000000000..c7bf011bd8
 +}
 diff --git a/tests/unit/test_kiln_touch_units.cpp b/tests/unit/test_kiln_touch_units.cpp
 new file mode 100644
-index 0000000000..dad76d8ebf
+index 00000000..dad76d8e
 --- /dev/null
 +++ b/tests/unit/test_kiln_touch_units.cpp
 @@ -0,0 +1,92 @@
@@ -778,7 +792,7 @@ index 0000000000..dad76d8ebf
 +    forget_touch_keys(cfg);
 +}
 diff --git a/translations/en.yml b/translations/en.yml
-index 2db6499739..b6f2624105 100644
+index 2db64997..b6f26241 100644
 --- a/translations/en.yml
 +++ b/translations/en.yml
 @@ -7376,6 +7376,9 @@ translations:
@@ -792,7 +806,7 @@ index 2db6499739..b6f2624105 100644
    'Welcome to Kiln OS': 'Welcome to Kiln OS'
    'Here''s a quick tour of the screen, so you can find things fast.': 'Here''s a quick tour of the screen, so you can find things fast.'
 diff --git a/translations/ru.yml b/translations/ru.yml
-index 7cf1c59619..d756891293 100644
+index 2341ddb8..b30d3d43 100644
 --- a/translations/ru.yml
 +++ b/translations/ru.yml
 @@ -7592,6 +7592,9 @@ translations:
@@ -806,7 +820,7 @@ index 7cf1c59619..d756891293 100644
    # The AD5X's filament unit named IFS where the AD5X IFS is in use (patch 0066)
    'IFS not detected': 'IFS не обнаружен'
 diff --git a/ui_xml/advanced_panel.xml b/ui_xml/advanced_panel.xml
-index 9a4a02685a..cbbd7ae621 100644
+index 9a4a0268..cbbd7ae6 100644
 --- a/ui_xml/advanced_panel.xml
 +++ b/ui_xml/advanced_panel.xml
 @@ -290,11 +290,14 @@
@@ -827,7 +841,7 @@ index 9a4a02685a..cbbd7ae621 100644
          </setting_action_row>
        </setting_group>
 diff --git a/ui_xml/components/panel_widget_shutdown.xml b/ui_xml/components/panel_widget_shutdown.xml
-index 8ef545ec9c..fc4d4ce454 100644
+index 8ef545ec..fc4d4ce4 100644
 --- a/ui_xml/components/panel_widget_shutdown.xml
 +++ b/ui_xml/components/panel_widget_shutdown.xml
 @@ -12,10 +12,11 @@

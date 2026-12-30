@@ -29,6 +29,9 @@ kernel-ingenic66/patches, kernel-mainline/patches, klipper/mcu-patches):
     printer's folder only, so such a patch would be left out without a
     word (a branch from before the split adding one, PR #119's dwc2 fix).
 
+HelixScreen is one program for every printer: its build applies every
+printer's folder, in the order of EVERY_FOLDER.
+
 -v also lists the files a printer's patch changes that a shared patch
 with a higher number changes too: there the two orders apply hunks to
 the same file in a different order, which --apply checks.
@@ -57,6 +60,10 @@ import tempfile
 # rebasing the printer patches onto the whole shared series (helixscreen:
 # ad5x/0001 has context from shared/0005)
 FOLDER_ORDER_ONLY = {"helixscreen"}
+
+# Series every image gets whole, every printer's folder in this order: one
+# program for all of them (buildroot/package/helixscreen/helixscreen.mk)
+EVERY_FOLDER = {"helixscreen": ("shared", "ad5x", "creator5")}
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAME = re.compile(r"^(\d{4})-.+\.patch$")
@@ -109,15 +116,15 @@ def stray(repo=REPO):
     return out
 
 
-def patches(folders, printer):
-    """(number, folder, path) of shared/ and the printer's, in number order."""
+def patches(folders, which):
+    """(number, folder's place, path) of the folders @which, in number order."""
     out = []
-    for folder in dict.fromkeys(("shared", printer)):
+    for place, folder in enumerate(dict.fromkeys(which)):
         d = folders.get(folder)
         for f in sorted(os.listdir(d)) if d else ():
             m = NAME.match(f)
             if m:
-                out.append((int(m.group(1)), folder != "shared",
+                out.append((int(m.group(1)), place,
                             os.path.join(d, f)))
     return sorted(out)
 
@@ -172,11 +179,11 @@ def touched(path):
     return files
 
 
-def overlaps(folders, printer):
+def overlaps(folders, which):
     """(printer patch, shared patch, file): a later shared patch on the same
     file."""
     out = []
-    ps = patches(folders, printer)
+    ps = patches(folders, which)
     for n, own, path in ps:
         if not own:
             continue
@@ -240,13 +247,15 @@ def main():
         name, source = args.apply
         if name not in all_series:
             sys.exit(f"unknown series {name}: " + ", ".join(sorted(all_series)))
-        ps = patches(all_series[name], args.printer)
+        which = EVERY_FOLDER.get(name, ("shared", args.printer))
+        label = "every printer" if name in EVERY_FOLDER else args.printer
+        ps = patches(all_series[name], which)
         folder_order = [p for _, own, p in sorted(ps, key=lambda x: x[1])]
         number_order = [p for _, _, p in ps]
         with tempfile.TemporaryDirectory() as tmp:
             if name in FOLDER_ORDER_ONLY:
                 e = apply(folder_order, source, os.path.join(tmp, "folders"))
-                print(f"{name} ({args.printer}): {len(ps)} patches, "
+                print(f"{name} ({label}): {len(ps)} patches, "
                       + (f"folder order: {e}" if e else
                          "apply in folder order (number order "
                          "not expected for this series)"))
@@ -264,7 +273,7 @@ def main():
                           os.path.join(tmp, "numbers"))
         for f in diff:
             print(f"{name}: {f} differs between folder and number order")
-        print(f"{name} ({args.printer}): {len(ps)} patches, "
+        print(f"{name} ({label}): {len(ps)} patches, "
               + ("same tree in both orders" if not diff
                  else f"{len(diff)} files differ"))
         return 1 if diff else 0
@@ -278,14 +287,21 @@ def main():
         for e in errors:
             print(f"{name}: {e}")
         bad += len(errors)
-        printers = [f for f in folders if f != "shared"] or ["shared"]
-        for printer in printers:
-            ov = overlaps(folders, printer)
+        if name in EVERY_FOLDER:
+            groups = {"every printer": EVERY_FOLDER[name]}
+            if set(folders) - set(EVERY_FOLDER[name]):
+                print(f"{name}: a folder that EVERY_FOLDER doesn't have")
+                bad += 1
+        else:
+            groups = {f: ("shared", f) for f in folders if f != "shared"} \
+                or {"shared": ("shared",)}
+        for printer, which in groups.items():
+            ov = overlaps(folders, which)
             if ov and args.v:
                 for mine, later, f in ov:
                     print(f"{name} ({printer}): {mine} and later {later} "
                           f"both change {f}")
-            n = len(patches(folders, printer))
+            n = len(patches(folders, which))
             print(f"{name} ({printer}): {n} patches"
                   + (f", {len(ov)} file overlaps out of number order "
                      "(--apply checks them)" if ov else ""))
