@@ -227,7 +227,7 @@ index 55ed5e8..4502506 100644
 +        [tok](const MoonrakerError& err) {
 +            const std::string text = MoonrakerError::strip_kiln_reason(err.localized_message());
 +            tok.defer("KilnRunOverlay::stop_failed",
-+                      [text]() { NOTIFY_WARNING("{}", kiln_run_text(text)); });
++                      [text]() { NOTIFY_WARNING("{}", text); });
 +        });
  }
  
