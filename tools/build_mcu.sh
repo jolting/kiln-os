@@ -13,7 +13,8 @@
 #   --stage-b:          also the main board with motor control (stage B:
 #                       Kiln's step glue on SimpleFOC, fetched into
 #                       firmware/builds/simplefoc), as mainboard-stageb.*;
-#                       not bench-tested, never the default
+#                       the one the image installs; without this option
+#                       only stage A is built
 #                       (docs/creator5/stepglue.md, "Wiring")
 #   --bench:            also the main board's bench build, stage A with the
 #                       watchdog and fault test commands (debug_test_hang,

@@ -29,6 +29,10 @@ test_ad5x_nozzle_prepare.py ad5x
 test_patch_clean.py         ad5x
 # The IFS's loaded-slot map by colour (test_ifs.py is the builder's)
 test_ifs_matching.py        ad5x
+# UNLOAD_FILAMENT SLOT= behind a splitter board
+test_unload_slot.py         ad5x
+# Every file the rescue kit's README names is in it
+test_rescue_kit.sh          ad5x
 # Start-up scripts per printer
 test_printer_gate.py        all
 test_c5_stock_pass.py       all
@@ -123,6 +127,10 @@ test_kernel66_dts.sh        all
 # The Creator 5's installer, main board firmware and step glue
 test_c5_install.py          creator5
 test_c5_install_stick.py    creator5
+# The root agent's buttons on printers other than the AD5X, the second stock copy
+test_agent_device.py        all
+# The recovery OS into slot A after a first install from the stick
+test_install_recovery.py    ad5x creator5
 test_check_c5_mainboard_image.py creator5
 test_flash_gd32.py          creator5
 test_creator5_stepglue.sh   creator5

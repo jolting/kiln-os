@@ -26,7 +26,7 @@
 # s for a banner). Its result goes to klippy.log; a failure is logged, never
 # raised: the new klippy then reports the MCU it can't reach.
 #
-# Untested on a printer.
+# Run on one Creator 5 Pro after a firmware restart (2026-12-30, once).
 #
 # Copyright (C) 2026  Kiln OS contributors
 #

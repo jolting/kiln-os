@@ -165,7 +165,7 @@ stale_updates() {
 
 # Kiln's U-Boot counts each start of the main OS in its state sector (ota
 # 0x90000, lib/uboot.sh) before it starts it, and takes the next kernel
-# down (7.3 -> 6.6 -> stock -> recovery OS) when starts stay unconfirmed
+# down (7.3 -> 6.6 -> recovery OS) when starts stay unconfirmed
 # (u-boot/README.md, "Boot rules"). A start that got here is confirmed:
 # the state is zeroed (what U-Boot reads as "no unconfirmed start"), synced
 # and read back. Its records (ota 0x90200: which kernel failed, why it fell

@@ -18,7 +18,7 @@
 #   --recovery, --main, --sums   other files (or http(s) URLs, fetched with
 #                  curl/wget into /usr/data/ad5x/install/dl) instead of DIR's
 #   --emmc-backup DIR   also copy the first MiB and partitions p1-p6 of the
-#                  eMMC into DIR/ad5x-backup-<date>-<n> (about 1.3 GB; the
+#                  eMMC into DIR/ad5x-backup-install-<n> (about 1.3 GB; the
 #                  format ad5x-backup/ad5x-restore use). userdata isn't copied
 #   --log FILE     log here too (always: /usr/data/ad5x/install/install.log)
 #

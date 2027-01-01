@@ -847,6 +847,7 @@ each step: `docs/setup-wizard.md`.
 | `extruder`, `bed` | number | `zoffset`: temperatures, overriding `material` |
 | `estimate` | 0/1 | `zoffset`: start from the load-cell estimate (needs `zoffset_estimate: True` in `[ad5x_setup]`) |
 | `force` | 0/1 | `soak`: start on a warm bed instead of waiting for it to cool |
+| `tools` | string | The tool offsets step of a printer with several tools: only these, as `1,3`. Since v1.3.1 |
 | `material_1`-`material_4` | string | `filament`: that slot's material (`PLA`, `PETG`, ...; "" or `?` clears it), as `IFS_SET_MATERIAL`. Since v1.0.0 |
 | `head` | string | `filament`: the slot in the toolhead, `1`-`4` (with a strand left in the tube: that slot is pulled back); `0` empty (also: a strand pulled out by hand); `keep` filament the IFS doesn't feed, used as it is; `auto` (default) the one Kiln knows (loaded by Kiln or named; a slot only adopted at startup doesn't count), else found with `IFS_FIND_HEAD_SLOT` (which unloads it). `zoffset`: `keep` prints with the filament in the toolhead as it is, no find. Since v1.0.0 |
 

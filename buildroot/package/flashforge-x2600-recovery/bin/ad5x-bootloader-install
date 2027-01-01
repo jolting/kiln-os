@@ -32,7 +32,7 @@
 #                  typed confirmation on a terminal; never from the touch
 #                  screen). Please post the fingerprint in kilnos-labs/kiln-os#68.
 #                  It also covers an X2600E (256 MiB; Kiln's SPL sets
-#                  it up, but has not run from eMMC on one yet). A chip
+#                  it up, but has run from eMMC on one only). A chip
 #                  it can't tell (bl_variant unknown) is refused anyway
 #   --fingerprint  read only: the board's fingerprint as #68's snippet prints
 #                  it (of the disk, or under Kiln's boot loader of the saved
@@ -150,7 +150,7 @@
 # ad5x-stock-copy needs it, its --space-check); the board on
 # the allowlist (or --unsupported-board); an X2600H (512 MiB: MemTotal and
 # the mem= bank at 0x30000000), or an X2600E with --unsupported-board
-# (Kiln's SPL has its table but has not run from eMMC on one yet); a
+# (Kiln's SPL has its table but has run from eMMC on one only); a
 # board it can't tell is refused even with --unsupported-board; the images in
 # /usr/share/ad5x/bootloader matching their SHA256SUMS, an SPL and a U-Boot Kiln's SPL starts; the main
 # OS in slot B a Kiln OS that confirms U-Boot's starts (lib/uboot.sh,
@@ -736,18 +736,18 @@ if [ -n "$BOOT" ]; then
 	fi
 fi
 # the chip. Kiln's SPL reads the eFuse and sets up the X2600H's 512 MiB
-# DDR3L or the X2600E's 256 MiB DDR3 (u-boot patch 0029). It is proven
-# from eMMC on the X2600H only, so an X2600E goes on with
-# --unsupported-board alone (a wrong DDR setup leaves the board in the
-# boot ROM's USB mode: the J28 restore). A chip it can't tell is refused
+# DDR3L or the X2600E's 256 MiB DDR3 (u-boot patch 0029). On the
+# X2600E it has run from eMMC on one printer only (since 2026-11-17), so an
+# X2600E goes on with --unsupported-board alone (a wrong DDR setup leaves
+# the board in the boot ROM's USB mode: the J28 restore). A chip it can't tell is refused
 # whatever the override
 bl_variant
 case "$BL_VARIANT" in
 H) ok "chip: $(bl_variant_says)" ;;
 E)	if [ -n "$override" ]; then
-		note "chip: $(bl_variant_says): Kiln's SPL has its memory table but has not run from eMMC on an X2600E yet; going on only because of --unsupported-board"
+		note "chip: $(bl_variant_says): Kiln's SPL has its memory table but has run from eMMC on one X2600E only so far; going on only because of --unsupported-board"
 	else
-		bad "chip: $(bl_variant_says): Kiln's SPL has not run from eMMC on an X2600E yet; only with --unsupported-board (SSH, at your own risk). Please post the fingerprint above in $ISSUE"
+		bad "chip: $(bl_variant_says): Kiln's SPL has run from eMMC on one X2600E only so far; only with --unsupported-board (SSH, at your own risk). Please post the fingerprint above in $ISSUE"
 	fi ;;
 *) bad "chip: $(bl_variant_says): can't tell an X2600H from an X2600E, so it is refused (--unsupported-board doesn't change this)" ;;
 esac
@@ -1007,7 +1007,7 @@ if [ -z "$BOARD_OK" ] || [ "$BL_VARIANT" = E ]; then
 	say ""
 	if [ "$BL_VARIANT" = E ]; then
 	say "This printer has the X2600E chip (256 MiB). Kiln's SPL carries its memory"
-	say "setup, but it has NOT started from the eMMC of an X2600E yet. If the"
+	say "setup, but it has started from the eMMC of only ONE X2600E so far. If the"
 	say "memory setup is wrong, the printer may not start at all after the next"
 	say "restart, and there is no proven way to bring it back without opening it"
 	say "(the J28 USB connector and Ingenic's USB tool; see docs/own-boot-loader.md)."

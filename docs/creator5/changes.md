@@ -9,7 +9,9 @@ v1.3.1-rc8 are in `CHANGELOG.md`.
 - **the front door and the lid each have their own setting** (Creator 5 Pro): nothing, a message and a beep (as before), pause the print (parked, or in place), or stop the printer. On the screen: Settings > Safety & Alerts. In the console: `KILN_DOORS DOOR=door_front|door_top ACTION=none|beep|pause|hold|stop`, saved.
   - Pause: the print parks, and nothing moves until it is shut. Filament can still be changed.
   - Pause in place (`hold`): the head stays where the print stopped, its hot nozzle on the part. Filament can't be changed there.
-  - Stop: motors and heaters go off at once and the print is lost, whenever something is hot or moves. Don't use it if you clean nozzles, calibrate or change filament with the door open on your own. When Kiln itself asks you to reach in, it never stops the printer, and waits with the next move until the door is shut.
+  - Stop: motors and heaters go off at once and the print is lost, whenever something is hot or moves. Don't use it if you clean nozzles, calibrate or change filament with the door open on your own. When Kiln itself asks you to reach in, it never stops the printer.
+  - What runs already (a calibration, a tool change, homing) stops and waits, and goes on once the door is shut. Nothing new starts while it is open. After 10 minutes the heaters go off.
+  - Abort and Cancel with the door open turn the heaters off at once. The rest, such as putting a tool back, follows when the door is shut.
   - It runs in the printer's software and is no substitute for a protective device.
   - Any printer with switches on its enclosure can use it (`[kiln_doors]`).
 
@@ -28,6 +30,11 @@ v1.3.1-rc8 are in `CHANGELOG.md`.
 - **chamber fans** a file turned on go off at the print's end, on a cancel and after the idle timeout.
 - **"Save Z offset" in Fluidd and Mainsail** saves the Z adjust as the height of the nozzle on the carriage.
 
+- **a print whose second layer is cooler** prints every tool at that temperature. A tool in its dock at the change kept the first layer's for the whole print, with a slicer that sends it once.
+- **RESUME after one that failed on its way** purges at the purge spot. Before, it could purge over the part.
+- **the install stick after a return to Flashforge firmware** works when Flashforge's own update came in between: the newer system is saved, the older copy kept. It was refused.
+- **the slicer's printer profile** has a plate 255 mm wide. At the right edge a tool with a positive X offset was stopped at the docks.
+
 - **calibration on the bowl, several faults fixed.** Each was seen in the simulator before the fix and is gone there after it:
   - The setup's Bed sensor way saved every nozzle height 0.085 mm too low (`height_correction` was left out). The Calibration page's Nozzle heights was right.
   - Abort works within seconds in the bowl measurement and in Motor ripple. Before, both ran on to their end, and the bowl's values were still saved.
@@ -36,6 +43,12 @@ v1.3.1-rc8 are in `CHANGELOG.md`.
   - A nozzle is no longer measured on the bowl once Z was homed again: the plate may be back on.
   - A nozzle with plastic that still measures like a clean one is asked about, and in the setup's Bed sensor way measured again after cleaning (on our printer T0 passed like that twice, 0.13 mm off).
   - A print that uses a tool without a measured height is refused, whichever tool it is. Before, only the first tool was checked.
+
+- **Reboot, Shutdown and the service buttons work** on the touch screen and in Fluidd. They did nothing and then said that the update agent didn't answer. The same goes for the other printers whose agent runs in its device mode (Neptune 4 Max, Adventurer 5M, Snapmaker U1).
+- **"Switch the printer off and on" stays on the screen** when the boards' update needs it. HelixScreen covered it with "Printer Firmware Disconnected".
+- **The second copy of Flashforge's system** is also made when the printer's two slots held different ones. It failed at every start, seen only in a log.
+
+- **an install from the stick also installs the recovery system.** At the first complete start Kiln OS puts it in place of Flashforge's system, which it saves first. Until now that step ran on the AD5X only, so a new owner would have had no way to update. Tried on one Creator 5 Pro with Flashforge's system put back where a new owner has it, not with a first install from the stick.
 
 - **a dirty nozzle no longer ends the measurement on the bowl.** The page stays, says which tool couldn't be measured, and offers to clean that one and go on, to measure it again as it is, or to keep the old values. The page shows where on the nozzle something sticks out, seen from below. The tools already measured stay measured, and the run always ends with the build plate back on.
 

@@ -163,11 +163,11 @@ After the flag, the next start is Kiln OS from slot B. From then on Kiln OS itse
   the first 256 bytes);
 - files in `/data` (`userdata`).
 
-On since phase 2: `S99ad5x-update-recovery`, which keeps a recovery OS in slot A current, and
-`S99ad5x-stock-copy`, the second copy of Flashforge's files on `usershare`. Off on the Creator 5:
-the first writer of slot A (`S99ad5x-install-recovery`, gated by `lib/printer.sh`), any writer of the
-first MiB (none runs without Kiln's boot loader), and the AD5X's board flashing (`S60ad5x-eboard`,
-not in the image). The Creator 5's own, `creator5-mcu boot`
+On since phase 2: `S99ad5x-install-recovery`, which puts the recovery OS into slot A when the
+installer left one, `S99ad5x-update-recovery`, which keeps it current, and `S99ad5x-stock-copy`, the
+second copy of Flashforge's files on `usershare`. Off on the Creator 5: any writer of the first MiB
+(none runs without Kiln's boot loader), and the AD5X's board flashing (`S60ad5x-eboard`, not in the
+image). The Creator 5's own, `creator5-mcu boot`
 (`S60kiln-boards-wake`), writes Kiln's firmware to the four boards at the first start and after
 the power-off it asks for, then turns Klipper on (`/data/ad5x/klipper.enable`);
 `/data/ad5x/mcu.disable` prevents it ([board-firmware.md](board-firmware.md), "The automatic update").
@@ -177,9 +177,10 @@ the power-off it asks for, then turns Klipper on (`/data/ad5x/klipper.enable`);
 `tools/make_install_stick.sh --printer creator5` makes it from the two built images:
 `runFirmwareExe.sh` (stock's USB hook, section "What is known") and `kiln-install/`. The stick runs
 the installer below with `--yes`, leaves the recovery OS in `/usr/data/ad5x/install/`, moves
-the flag last and restarts. The script that is to put it into slot A at Kiln OS's first complete start
-(`S99ad5x-install-recovery`) does nothing on the Creator 5 yet: until it does, the recovery OS is
-written by hand (`ad5x-update --install-recovery --replace-stock`). The panel shows
+the flag last and restarts. At Kiln OS's first complete start `S99ad5x-install-recovery` saves
+stock's system again and writes the recovery OS over it in slot A (run on one Creator 5 Pro on 2026-12-31, with stock and the
+stick's files put there by hand; power cuts on a made-up printer only, `tools/test_install_recovery.py`).
+The panel shows
 the steps, the log is `ad5x-install.log` on the stick. A refusal or a failure stays on the screen;
 without the stick the printer starts as before.
 
@@ -290,7 +291,7 @@ the default of every new setting).
 | `init.d/S00ad5x-kernel` | A Creator 5 branch: the Creator 5's 6.6 (`/usr/lib/ad5x/kernel66/xImage` of the Creator 5 build), `kiln_mem` as now (the Creator 5's SPL gives the same `mem=236M@0x0 rmem=16M@0xec00000 rtos_size=4M@0xfc00000`), `fbcon=rotate:3`; the flag to the other slot before `go`; no run on 5.10 after a failed chainload (flag to the other slot and restart instead) |
 | `init.d/S01ad5x-tryboot` | Runs on an installed Creator 5 (its check that the other slot can start works unchanged on stock's p1/p2) |
 | `init.d/S99ad5x-booted` | Runs on an installed Creator 5: flag back, `/run/ad5x-booted`, the first MiB saved to `/data/ad5x/stock/boot.img` (reading only); the eboard record skipped |
-| `init.d/S99ad5x-install-recovery` | Phase 1 on the Creator 5: only the install state `done`, no slot A write. Phase 2: as the AD5X's with the Creator 5's recovery image |
+| `init.d/S99ad5x-install-recovery` | The install state `done`; with a recovery image left by the installer (the stick) it goes into slot A, as on the AD5X |
 | `init.d/S68ad5x-update-agent` | The slot requests on the Creator 5: "start stock" (flag to slot A) only, and the install through its device mode's installer (`/usr/lib/kiln/device/os-update`, `docs/devices.md` "Root agent"); the rest as in [start-scripts.md](start-scripts.md) |
 | `init.d/S05ad5x-data` | The AD5X's own steps as hooks in its `lib/printer-data.sh` (`ad5x-system`); the Creator 5's are the new `S05kiln-data` (`board/creator5/data-setup/`, [start-scripts.md](start-scripts.md)) |
 | `tools/install/creator5/` (new) | `c5-install.sh`: the AD5X installer's structure (checks, stock saved, slot written and read back, flag last, state file, `--check`, `--retry`) with the Creator 5's checks (inspector keys), no vendor-file step, `kernel2.img` saved, the test boot over SSH; `runFirmwareExe.sh`: the USB entry (screens, log on the stick, exit 0 to hold stock on a refusal or failure) |

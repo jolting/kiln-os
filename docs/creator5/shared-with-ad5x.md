@@ -211,17 +211,13 @@ structure: a shared Flashforge X2600 `.dtsi` and a thin board file per printer.
 
 ## Start-up
 
-The 30 scripts in `init.d/` of `buildroot/package/kiln-system/`, `flashforge-x2600/` and `ad5x-system/` ([../layers.md](../layers.md)); the Creator 5's image has the first two packages' 28, not the AD5X's `S60ad5x-eboard`; its own build adds the AD5X's `S99ad5x-stock-copy`. A shared script
-that is the AD5X's alone for now (`S99ad5x-install-recovery`) sources `lib/printer.sh` and ends
-early with `ad5x_only NAME "$1" || exit 0`. On the AD5X the gate returns at once and prints
-nothing. `docs/creator5/start-scripts.md` has the
+The 30 scripts in `init.d/` of `buildroot/package/kiln-system/`, `flashforge-x2600/` and `ad5x-system/` ([../layers.md](../layers.md)); the Creator 5's image has the first two packages' 28, not the AD5X's `S60ad5x-eboard`; its own build adds the AD5X's `S99ad5x-stock-copy`. `docs/creator5/start-scripts.md` has the
 script-by-script reasons.
 
 | Group | Scripts |
 |---|---|
-| AD5X-only, gated (1) | `S99ad5x-install-recovery` |
 | AD5X-only, not in the Creator 5's image (1) | `S60ad5x-eboard` |
-| On both (5) | `S00ad5x-kernel`, `S01ad5x-tryboot`, `S99ad5x-booted`, `S99ad5x-stock-copy`, `S99ad5x-update-recovery`: the boot slots, the recovery OS and the copy of stock; what differs comes from the printer's `device.toml` |
+| On both (6) | `S00ad5x-kernel`, `S01ad5x-tryboot`, `S99ad5x-booted`, `S99ad5x-install-recovery`, `S99ad5x-stock-copy`, `S99ad5x-update-recovery`: the boot slots, the recovery OS and the copy of stock; what differs comes from the printer's `device.toml` |
 | Partly gated (1) | `S07ad5x-board`: PC11 heartbeat and stock tools AD5X-only (hooks in its `lib/board.sh`, `ad5x-system`); logo and backlight on both |
 | Device mode (1) | `S68ad5x-update-agent` (gate `kiln_root_agent`): in full on the AD5X; on the Creator 5 (`[kiln] root_agent = true`) its device mode only: plugin root scripts, Moonraker's restart for plugins, an install (refused: no installer in the image) ([../devices.md](../devices.md) "Root agent", [plugins.md](plugins.md)) |
 | AD5X-only, not gated (1) | `S06ad5x-modules`: the recovery OS installs it unchanged; does nothing on Kiln's kernel |
@@ -254,7 +250,7 @@ An unknown codename gets the shared steps only.
 | Piece | What it does | Status |
 |---|---|---|
 | os-release `VERSION_CODENAME` | Written by `board/common/post-build.sh`: `AD5X` or `Creator5`. None counts as the AD5X | Shared mechanism |
-| `lib/printer.sh` | The one printer check for shell scripts on both printers: `KILN_PRINTER` (the id in `/etc/kiln/device.json`: `ad5x`, `creator5` for the Creator 5 and the 5 Pro; `ad5x` without it), `KILN_CODENAME` (the first `VERSION_CODENAME` line, as `kiln_os.read_codename`), `kiln_printer`, `kiln_ad5x`, `kiln_creator5`, `ad5x_only`. Used by `S99ad5x-install-recovery`, `S68ad5x-update-agent`, `S05ad5x-data`, `S05kiln-data`, `kiln-model`, `kiln-mainboard-reset` and `S59kiln-mainboard-reset` | Shared |
+| `lib/printer.sh` | The one printer check for shell scripts on both printers: `KILN_PRINTER` (the id in `/etc/kiln/device.json`: `ad5x`, `creator5` for the Creator 5 and the 5 Pro; `ad5x` without it), `KILN_CODENAME` (the first `VERSION_CODENAME` line, as `kiln_os.read_codename`), `kiln_printer`, `kiln_ad5x`, `kiln_creator5`, `ad5x_only`. Used by `S68ad5x-update-agent`, `S05ad5x-data`, `S05kiln-data`, `kiln-model`, `kiln-mainboard-reset` and `S59kiln-mainboard-reset` | Shared |
 | `kiln-model` + `S05kiln-model` | Creator 5 only. Takes the image's codename from `lib/printer.sh` and finds usershare with `lib/device.sh`'s `kiln_part`; finds the Creator 5 or 5 Pro and its extras; writes `/run/kiln/model.json`; on a Pro binds `/run/kiln/os-release` (codename `Creator5Pro`, plus `KILN_IMAGE_CODENAME`) over `/usr/lib/os-release` | Separate (uses the shared helper) |
 | `moonraker/components/kiln_os.py` | `read_codename`, `is_ad5x` (codename empty or `AD5X`), `AD5X_ONLY_FEATURES` removed from `/machine/kiln_os/info` elsewhere and answered 409 there; `model` field from `model.json`, never on the AD5X | Shared |
 | `/usr/share/kiln/device.toml` | kiln-port-kit device profile | Creator 5 only |
@@ -270,9 +266,8 @@ Moonraker, its 13 shared patches, `moonraker.conf` and both Kiln components (`ki
 `kiln_lanes.py`) are the same files in both images. The printer difference is runtime only: the
 feature list and the `model` field above (`docs/api.md`). On the Creator 5 `S68ad5x-update-agent`
 runs in its device mode (`docs/devices.md`, "Root agent"): a plugin's root scripts and Moonraker's
-restart for plugins; an install is refused (no installer in the image), and the other agent
-requests (services, reboot, shutdown, web UI) are not answered: 503 after Moonraker's wait, as on
-the Neptune 4 Max.
+restart for plugins, a reboot, a shutdown and the service buttons; an install is refused (no
+installer in the image). The web UI switch is the AD5X's only: 503 after Moonraker's wait.
 
 ## Plugins
 
