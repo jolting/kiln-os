@@ -67,6 +67,7 @@ GRACE = 2.              # s a print's line may go on before PAUSE must have it
 # s: a travel after a travel this long waits for the other's end, so a door
 # opened meanwhile still holds it (a print's own lines: only after long ones)
 LONG, SHORT = 1., .2
+HEATED = 5.             # C a nozzle may be short of its target and print
 PLAIN = re.compile(rb"\s*G0*[0123]\b", re.I)
 
 
@@ -112,6 +113,7 @@ class KilnDoors:
         self.open = {n: False for n in self.labels}
         self.known = False      # the switches have been reported
         self.pausing = False    # PAUSE runs, or is on its way
+        self.held = None        # paused in place: (heater, its target)
         self.grace = 0.
         self.plain = False      # ... and the file's line is a plain move
         self.waiting = ''
@@ -190,10 +192,15 @@ class KilnDoors:
                         if cmd == 'SDCARD_PRINT_FILE' else cmd)
         if cmd in ("STEPPER_BUZZ", "FORCE_MOVE"):
             self.wait_shut()
+        if cmd == 'RESUME':
+            self._heat_back()
+        elif cmd == 'SDCARD_PRINT_FILE':
+            self.held = None
         base(gcmd)
 
     def _ends(self, cmd, base, gcmd):
         self.ending += 1
+        self.held = None
         try:
             base(gcmd)
         finally:
@@ -201,6 +208,7 @@ class KilnDoors:
 
     def _parks(self, cmd, base, gcmd):
         # A pause on its way to its park gets there
+        self.held = None
         go = not self.blocking() or self._print_state() == 'printing'
         self.parking += go
         try:
@@ -276,6 +284,31 @@ class KilnDoors:
         pr = self.printer.lookup_object('pause_resume')
         with self.gcode.get_mutex():
             pr.cmd_PAUSE(self.gcode.create_gcode_command("PAUSE", "PAUSE", {}))
+        heater = self.printer.lookup_object('toolhead').get_extruder()
+        heater = getattr(heater, 'get_heater', lambda: None)()
+        if heater is not None:
+            self.held = (heater, heater.get_temp(self.reactor.monotonic())[1])
+
+    def _heat_back(self):
+        """RESUME after a pause in place: no macro has parked the head, so
+        none heats the nozzle up again before the print goes on"""
+        held, self.held = self.held, None
+        if held is None or not self.printer.lookup_object(
+                'pause_resume').get_status(None)['is_paused']:
+            return
+        if any(a not in self.printer.lookup_object('toolhead').get_status(
+                self.reactor.monotonic())['homed_axes'] for a in 'xyz'):
+            return      # the motors went off: it can't go on, hot or cold
+        heater, was = held
+        temp, target = heater.get_temp(self.reactor.monotonic())
+        target = max(target, was)
+        if target > 0. and temp < target - HEATED:
+            self.gcode.respond_info("Resume: heating the nozzle back to %.0f C"
+                                    % (target,))
+            self.held = held        # (until it went on: an error, a stop)
+            self.printer.lookup_object('heaters').set_temperature(
+                heater, target, wait=True)
+            self.held = None
 
     def _pause(self, park):
         if self.pausing:
