@@ -29,6 +29,10 @@ test_ad5x_nozzle_prepare.py ad5x
 test_patch_clean.py         ad5x
 # The IFS's loaded-slot map by colour (test_ifs.py is the builder's)
 test_ifs_matching.py        ad5x
+# UNLOAD_FILAMENT SLOT= behind a splitter board
+test_unload_slot.py         ad5x
+# Every file the rescue kit's README names is in it
+test_rescue_kit.sh          ad5x
 # Start-up scripts per printer
 test_printer_gate.py        all
 test_c5_stock_pass.py       all

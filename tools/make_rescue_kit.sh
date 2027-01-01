@@ -61,14 +61,14 @@ UPD=kiln-os-$VERSION-$PRE-update.zip
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 K=$W/$NAME
-mkdir -p "$K/boot" "$K/tools" "$K/u-boot/tools" "$K/docs"
+mkdir -p "$K/boot" "$K/tools" "$K/u-boot/tools" "$K/docs/ad5x"
 cp "$BOOT/spl-usb2.bin" "$K/boot/"
 cp "$BOOT/u-boot-usb2.bin" "$K/boot/u-boot.bin"
 for f in ad5x_emmc_repair.py ad5x_emmc_image.py ad5x_usershare.py ad5x_netconsole.py; do
 	cp "$REPO/tools/$f" "$K/tools/"
 done
 cp "$REPO/u-boot/tools/ad5x_usbboot.py" "$REPO/u-boot/tools/ad5x_spl_image.py" "$K/u-boot/tools/"
-cp "$REPO/docs/ad5x/emmc-repair.md" "$K/docs/"
+cp "$REPO/docs/ad5x/emmc-repair.md" "$K/docs/ad5x/"
 cp "$REPO/u-boot/USB-BOOT.md" "$K/docs/"
 chmod 755 "$K"/tools/*.py "$K"/u-boot/tools/*.py
 

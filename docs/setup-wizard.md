@@ -98,8 +98,8 @@ Moonraker JSON-RPC `printer.ad5x_setup.control` or HTTP
 `POST /printer/ad5x_setup/control`, with params `step`, `action`, `delta`
 and the step options in lower case (`material`, `extruder`, `bed`,
 `keep_bed`, `tube`, `channel`, `heaters`, `estimate`, `force`, `head`,
-`material_1` ... `material_4`). Reply: `{"state", "step", "message"}`;
-errors come back as a normal Klipper error (400 through Moonraker), the
+`part`, `size`, `tools`, `material_1` ... `material_4`). Reply:
+`{"state", "step", "message"}`; errors come back as a normal Klipper error (400 through Moonraker), the
 message starting with a reason, e.g. `[step_running] SETUP_WIZARD_STEP:
 step 'pid' is still running (ACTION=abort first)` (`docs/api.md`,
 "Errors"; the G-code command's message has no reason). **The screen should send
@@ -760,8 +760,7 @@ and `sensor_object`'s status `enabled`), the step first explains both ways
     question "Print and measure" or "Skip" (`xy_text`), with more than one
     tool.
 
-`TOOLS=1,3` (on the endpoint inside its `params` object: `"params":
-{"tools": "1,3"}`) runs only those tools. The result names
+`TOOLS=1,3` (endpoint param `tools`) runs only those tools. The result names
 the tools measured or set, the ones skipped, and whether X/Y was aligned.
 `printer.kiln_tool_offsets`: `xy` (an `xy_gcode` is set), `sensor` (the bed
 sensor is offered now), `last` (the last result).

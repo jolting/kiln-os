@@ -18,23 +18,23 @@
 #   every start, before Klipper. The stock main-board firmware has no
 #   watchdog.
 # - The main board's flasher (tools/flash_gd32.py, docs/creator5/
-#   mainboard-firmware.md "The flasher"): kiln-flash-gd32, by hand only,
-#   through the GD32's ROM boot loader; the one tool that drives BOOT0
-#   high, under the main board's lock. Its shared part, mainboard_isp.py,
-#   comes with the flashforge-x2600 package (/usr/lib/ad5x).
+#   mainboard-firmware.md "The flasher"): kiln-flash-gd32, by hand or from
+#   creator5-mcu (below), through the GD32's ROM boot loader; the one tool
+#   that drives BOOT0 high, under the main board's lock. Its shared part,
+#   mainboard_isp.py, comes with the flashforge-x2600 package (/usr/lib/ad5x).
 # - The small boards' waker (kiln-boards-wake/, docs/creator5/klipper.md):
 #   S60kiln-boards-wake starts the heater, toolhead and level boards from
 #   Flashforge's boot stage before S61klipper, when Klipper is on.
 # - The small boards' flasher (boards-flash/, docs/creator5/
-#   board-firmware.md section 5): kiln-boards-flash, by hand only, with
-#   ad5x-flash-iap (the flashforge-x2600 package's).
+#   board-firmware.md section 5): kiln-boards-flash, by hand or from
+#   creator5-mcu, with ad5x-flash-iap (the flashforge-x2600 package's).
 # - The boards' firmware and its automatic update (boards-update/,
 #   docs/creator5/board-firmware.md, "The automatic update"): the build that
 #   klipper/mcu-dicts/FLASHED_CREATOR5 names, from
 #   klipper/mcu-firmware/creator5/, checked against its SHA256SUMS here, in
 #   /usr/share/kiln/mcu/creator5; creator5-mcu, which S60kiln-boards-wake runs
 #   before it wakes the boards; and its screens, turned for the panel.
-# - The Creator 5's Klipper config (klipper/creator5/, a draft) is
+# - The Creator 5's Klipper config (klipper/creator5/) is
 #   klipper.mk's per-device step (KLIPPER_INSTALL_DEVICE_CONFIG,
 #   docs/devices.md "Klipper config"), not here: its .cfg files read-only
 #   in /usr/share/kiln/klipper/creator5, where printer.cfg, kiln-model's

@@ -11,6 +11,12 @@ the issue: it is closed by hand after the release.
 
 ## Unreleased
 
+- **Unload takes every slot behind a splitter board** (AD5X). `UNLOAD_FILAMENT SLOT=` refused slots above 4, also when the IFS has more.
+
+- **`ad5x-kernel` names the right fallback with Kiln's own boot loader** (AD5X): after Kiln's kernel failed to start it said the printer stays on the stock kernel. With Kiln's boot loader it starts the recovery system instead.
+
+- **The rescue kit's repair guide is where its README says** (AD5X): `docs/ad5x/emmc-repair.md`. It was one folder up.
+
 ## v1.3.1-rc9 (2026-12-30)
 
 - **Skip works on the setup's touch calibration page** (AD5X). A tap on it started the calibration or counted as a touch on the target. Cancel in the touch calibration under Settings had the same fault.

@@ -38,7 +38,11 @@ status|"")
 		fi
 	fi
 	if [ -f $D/failed ]; then
-		echo "failed:  $(sed -n 1p $D/failed) (stock kernel until ad5x-kernel retry)"
+		# Kiln's U-Boot never starts the stock kernel (u-boot/README.md,
+		# "Boot rules")
+		to="stock kernel"
+		[ -n "$ub" ] && uboot_started && to="recovery OS"
+		echo "failed:  $(sed -n 1p $D/failed) ($to until ad5x-kernel retry)"
 		w=$(sed -n 2p $D/failed)
 		[ -n "$w" ] && echo "why:     $w"
 	fi
@@ -79,7 +83,7 @@ status|"")
 				echo "U-Boot failed: mainline $v (6.6 until ad5x-kernel retry)"
 			v=$(uboot_val "$rec" failed-own)
 			[ -n "$v" ] && [ "$v" != - ] &&
-				echo "U-Boot failed: own $v (stock kernel until ad5x-kernel retry)"
+				echo "U-Boot failed: own $v (recovery OS until ad5x-kernel retry)"
 			echo "U-Boot fallbacks: $(uboot_val "$rec" fallbacks); last: $(uboot_val "$rec" reason)"
 		fi
 	fi
