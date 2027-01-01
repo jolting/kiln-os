@@ -231,7 +231,11 @@ stock)
 	head -c $used $AROOT > $B/rootfs.squashfs
 	cat $AKERN > $B/kernel.img
 	sync
-	( cd $B && sha256sum rootfs.squashfs kernel.img > SHA256SUMS )
+	# what else the installer saved there (the Creator 5's: slot B's stock)
+	# stays listed
+	( cd $B && { sha256sum rootfs.squashfs kernel.img
+		grep -v -e ' [ *]rootfs\.squashfs$' -e ' [ *]kernel\.img$' SHA256SUMS 2>/dev/null || :
+	  } > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS )
 	[ "$(head -c $used $AROOT | sha256sum | cut -d' ' -f1)" = \
 	  "$(sha256sum < $B/rootfs.squashfs | cut -d' ' -f1)" ] || die "stock backup check failed"
 	echo "stock saved: $(tr '\n' ' ' < $B/SHA256SUMS)"

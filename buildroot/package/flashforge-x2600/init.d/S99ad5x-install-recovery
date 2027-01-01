@@ -27,12 +27,17 @@
 # it (a root SSH session may run with umask 077; issue #31)
 umask 022
 
-# The AD5X's only: writes slot A. On another printer nothing at all
-# (lib/printer.sh, docs/creator5/start-scripts.md).
-. ${AD5X_LIB:-/usr/lib/ad5x}/printer.sh
-ad5x_only S99ad5x-install-recovery "$1" || exit 0
+# Writes slot A, on every Flashforge X2600 printer whose installer left a
+# recovery image (the Creator 5: tools/install/creator5/c5-install.sh, from
+# the install stick). Without one only the install state is written.
 . ${AD5X_LIB:-/usr/lib/ad5x}/slot.sh
 I=/data/ad5x/install
+# state=done in the installer's record. Its other lines stay: the Creator 5's
+# installer checks slot B against them before it moves the flag (--set-flag)
+state_done() {
+	{ grep -v '^state=' $I/state 2>/dev/null; echo "state=done"; } > $I/state.new &&
+		mv $I/state.new $I/state
+}
 
 # The slot A writers (S99ad5x-install-recovery, S99ad5x-update-recovery)
 # one at a time: fd 9 on SLOT_A_LOCK, taken before slot A is checked and
@@ -64,7 +69,7 @@ start)
 	st=$(sed -n 's/^state=//p' $I/state 2>/dev/null)
 	if [ "$SLOT" = B ] && [ ! -f $I/recovery.squashfs ] &&
 	   { [ "$st" = flag-set ] || [ "$st" = via-recovery ]; } && start_done; then
-		echo "state=done" > $I/state && sync
+		state_done && sync
 		echo "=== $(date) main OS started: installation complete" >> $I/install.log
 		echo "install-recovery: installation complete"
 	fi
@@ -88,7 +93,7 @@ start)
 		if ad5x-update --install-recovery --replace-stock $I/recovery.squashfs \
 				"$(cut -d' ' -f1 $I/recovery.sha256)"; then
 			rm -f $I/recovery.squashfs $I/recovery.sha256 $I/recovery.tries
-			echo "state=done" > $I/state
+			state_done
 			echo "install-recovery: OK, installation complete"
 		else
 			echo "install-recovery: FAILED (slot A unchanged or not verified; tried again at the next boot)"

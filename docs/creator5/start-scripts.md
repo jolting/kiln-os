@@ -27,17 +27,8 @@ where `S05kiln-model` bound its own os-release on a 5 Pro). The helper uses shel
 (`kiln-model`, `kiln-mainboard-reset`, `S59kiln-mainboard-reset`) read the printer through the
 same helper as the AD5X's, not with a parser of their own.
 
-A shared script that is the AD5X's alone for now (`S99ad5x-install-recovery`) starts with
-
-```sh
-. ${AD5X_LIB:-/usr/lib/ad5x}/printer.sh
-ad5x_only S99ad5x-install-recovery "$1" || exit 0
-```
-
-before anything but `umask` and plain assignments. On the AD5X `ad5x_only` returns at once and
-prints nothing, so the script runs exactly as before. On another printer it prints one line for
-`start` (`S99ad5x-install-recovery: the AD5X's only, nothing to do on this printer (creator5)`),
-none for `stop`, and the script ends.
+A shared script that is the AD5X's alone can start with `ad5x_only NAME "$1" || exit 0`
+(`lib/printer.sh`): on another printer it then does nothing. No script needs that today.
 
 The AD5X's recovery OS installs four of the main OS's scripts (`S05ad5x-watchdog`,
 `S06ad5x-modules`, `S41ad5x-eth`, `S42ad5x-wifi`). None of them is changed and `printer.sh` is not
@@ -81,21 +72,20 @@ runs Kiln OS from its own eMMC (not from the bring-up stick) would need.
 | `S69ad5x-plugin-boot` | Shared | Waits for `S99ad5x-booted` only on an installed slot | Nothing |
 | `S70helixscreen` | Shared | Waits for `/dev/fb0` | Nothing (touch fit off by `VERSION_CODENAME`) |
 | `S99ad5x-booted` | Shared | Clearing the state of Kiln's U-Boot in `ota`. On both: **writes the boot flag** back to this slot, `/run/ad5x-booted`, a copy of the first MiB (Flashforge's SPL), start records on `userdata` | Done (`device.toml` `confirm = "ssh"`) |
-| `S99ad5x-install-recovery` | **AD5X-only** | **Writes the recovery OS into slot A** (first install from stock) | Still off: the recovery OS is written by hand (`ad5x-update --install-recovery --replace-stock`) |
+| `S99ad5x-install-recovery` | Shared | None: **writes the recovery OS into slot A** in place of stock (saved first), at the first complete start, only when the installer left one (the install stick) | Done; run on one Creator 5 Pro (2026-12-31) |
 | `S99ad5x-stock-copy` | Shared | None: **writes a copy of the stock files to `usershare`**, only where 64 MiB stay free | Done |
 | `S99ad5x-update-recovery` | Shared | `kernel2` and the boot loader notice, only with Kiln's boot loader. On both: **writes slot A** (the recovery OS the image carries) | Done ([recovery-os.md](recovery-os.md), "Updates") |
 
-Counts: 30 scripts. 1 AD5X-only and gated (`S99ad5x-install-recovery`), 1 only in the AD5X's image
-(`S60ad5x-eboard`), 1 AD5X-only with a device mode on the Creator 5
+Counts: 30 scripts. 1 only in the AD5X's image (`S60ad5x-eboard`), 1 AD5X-only with a device mode on the Creator 5
 (`S68ad5x-update-agent`), 1 gated in part (`S07ad5x-board`), 1 AD5X-only but not gated
 (`S06ad5x-modules`, for the recovery image), 1 shared with the AD5X's steps gated
-(`S05ad5x-data`), 24 shared. The Creator 5's own scripts (`S05kiln-data` and the rest) are below.
+(`S05ad5x-data`), 25 shared. The Creator 5's own scripts (`S05kiln-data` and the rest) are below.
 
 The scripts that write the eMMC's slots, boot flag or `usershare` on an installed Creator 5:
 `S00ad5x-kernel`, `S01ad5x-tryboot` and `S99ad5x-booted` (boot flag, records on `userdata`),
-`S99ad5x-update-recovery` (slot A), `S99ad5x-stock-copy` (`usershare`) and, on request,
+`S99ad5x-install-recovery` and `S99ad5x-update-recovery` (slot A), `S99ad5x-stock-copy` (`usershare`) and, on request,
 `S68ad5x-update-agent`'s device mode through the printer's own tools (an update, the start into the
-recovery OS). `S99ad5x-install-recovery` (slot A) is gated.
+recovery OS).
 The AD5X's pin and board drivers never run there: `S60ad5x-eboard` (flashing, BOOT0/NRST) and
 `S07ad5x-board`'s heartbeat (PC11, a regulator on the Creator 5). `S35ad5x-sound` (PWM 13) is not among them: PC12 is the
 buzzer on both printers, so it runs on the Creator 5 too.
