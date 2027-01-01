@@ -64,7 +64,9 @@ PAPER = ("TESTZ", "ACCEPT")
 # What goes on by itself once the door is shut: no pause on top
 ENDS = ("PRINT_START", "PRINT_END", "CANCEL_PRINT")
 GRACE = 2.              # s a print's line may go on before PAUSE must have it
-LONG = 1.               # s: the next travel waits for the end of such a move
+# s: a travel after a travel this long waits for the other's end, so a door
+# opened meanwhile still holds it (a print's own lines: only after long ones)
+LONG, SHORT = 1., .2
 PLAIN = re.compile(rb"\s*G0*[0123]\b", re.I)
 
 
@@ -242,6 +244,8 @@ class KilnDoors:
         if action == 'none':
             return
         logging.info("kiln_doors: %s opened (%s)", label, action)
+        if action in MOTION:
+            self.begun = self.begun or self.gcode.get_mutex().test()
         if (action == 'stop' and not self._hands_in()
                 and self._active(eventtime)):
             self.printer.invoke_shutdown(
@@ -249,7 +253,6 @@ class KilnDoors:
                 " Safety & Alerts). FIRMWARE_RESTART once it is shut" % (label,))
             return
         if action in MOTION:
-            self.begun = self.begun or self.gcode.get_mutex().test()
             if self.drip is not None:
                 self.drip.cut = True
             if self._print_state() == 'printing' and not self.ending:
@@ -334,8 +337,10 @@ class KilnDoors:
         for name in heaters.get_status(eventtime)['available_heaters']:
             if heaters.lookup_heater(name).get_temp(eventtime)[1] > 0.:
                 return True
-        if self.drip is not None:
-            return True     # (print_time stands still in a homing move)
+        if self.drip is not None or self.begun:
+            # (print_time stands still in a homing move; what runs can be
+            # between two of its moves)
+            return True
         toolhead = self.printer.lookup_object('toolhead')
         print_time, est, empty = toolhead.check_busy(eventtime)
         return not empty or print_time > est
@@ -364,12 +369,12 @@ class KilnDoors:
         is planned near the end of that one only: a door opened meanwhile
         still holds it"""
         last, self.long = self.long, None
-        if any(move.axes_d[3:]) or not any(
-                a in MOTION for a in self.actions.values()):
+        if (move.min_move_t < SHORT or any(move.axes_d[3:])
+                or not any(a in MOTION for a in self.actions.values())):
             return
+        toolhead = self.printer.lookup_object('toolhead')
         if last is not None and sum(
                 a * b for a, b in zip(last, move.axes_r[:3])) < .9:
-            toolhead = self.printer.lookup_object('toolhead')
             end = toolhead.get_last_move_time()
             while not self.printer.is_shutdown():
                 now = self.reactor.monotonic()
@@ -379,7 +384,8 @@ class KilnDoors:
                 self.reactor.pause(now + min(.1, left - LONG / 2. + .01))
             if self.blocking():
                 self._hold()
-        if move.min_move_t > LONG:
+        if move.min_move_t > LONG or self.ending \
+                or self._print_state() != 'printing':
             self.long = move.axes_r[:3]
 
     def _drip_move(self, newpos, speed, completion):
