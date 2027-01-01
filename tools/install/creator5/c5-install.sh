@@ -578,6 +578,13 @@ esac
 # the saved stock system, or what step 1 saves
 RB=$(k root_B)
 stock_ok; src=$?
+older=
+if [ $src = 3 ] && [ "$st0" = returned ]; then
+	# After Return to Flashforge firmware, Flashforge's own update put a newer
+	# system into slot A: that one is stock now, the older copy is kept aside
+	older=1 src=1
+	log "step 1: slot A holds another stock system than $STOCK (updated since the return): it is saved too"
+fi
 case $src in
 0) log "step 1: stock already saved in $STOCK (checked)" ;;
 1)	case "$RB" in "squashfs used="*sha256=*) ;; *) refuse "slot B's root (p4) isn't a squashfs ($RB): not stock as expected, and it can't be saved for the undo" ;; esac
@@ -681,6 +688,11 @@ if [ $src != 0 ]; then
 	  cat "$C5_ROOT/etc/ota_info" 2>/dev/null; true; } > "$STOCK.new/MANIFEST.txt"
 	sync; drop_caches
 	( cd "$STOCK.new" && sha256sum -c SHA256SUMS >/dev/null 2>&1 ) || fail "the copies don't read back (sha256sum -c)"
+	if [ -n "$older" ]; then
+		n=1; while [ -e "$STOCK.prev-$n" ]; do n=$((n + 1)); done
+		mv "$STOCK" "$STOCK.prev-$n" && sync || fail "renaming $STOCK"
+		log "the older stock system: $STOCK.prev-$n"
+	fi
 	mv "$STOCK.new" "$STOCK" && sync || fail "renaming $STOCK.new"
 	log "stock saved: $(tr '\n' ' ' < "$STOCK/SHA256SUMS")"
 else

@@ -7,6 +7,12 @@
     "instantiation": "true",
     "version": "2.4.0.0",
     "printer_settings_id": "Creator 5 Pro 0.4 nozzle (Kiln)",
+    "printable_area": [
+        "0x0",
+        "255x0",
+        "255x256",
+        "0x256"
+    ],
     "default_print_profile": "0.20mm Standard @Kiln Creator 5 Pro",
     "default_filament_profile": [
         "Flashforge HS PETG @Kiln Creator 5 Pro"
