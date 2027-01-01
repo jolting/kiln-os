@@ -130,11 +130,11 @@ class Stick(unittest.TestCase):
         the new stock is saved, the older copy kept"""
         p = self.printer()
         self.stick()
-        newer = t.STOCK[:4] + t.STOCK[4:-32] + bytes(b ^ 1 for b in t.STOCK[-32:])
+        newer, p2 = t.STOCK_B, t.LBA["rootfs"] * 512
         with open(p.disk, "r+b") as f:
             f.seek(t.OTA)
             f.write(b"ota:kernel\n\n")
-            f.seek(t.P2)
+            f.seek(p2)
             f.write(newer)
         with open(p.j("data/ad5x/install/state"), "w") as f:
             f.write("state=returned\n")
@@ -148,10 +148,11 @@ class Stick(unittest.TestCase):
         with open(p.disk, "r+b") as f:
             f.seek(t.OTA)
             f.write(b"ota:kernel\n\n")
-            f.seek(t.P2)
+            f.seek(p2)
             f.write(newer)
         open(p.j("stick/ad5x-install-retry"), "w").close()
-        self.refused("refused.jpg")
+        self.refused("retry.jpg")
+        self.assertIn("isn't this printer's slot A", self.log)
 
     def refused(self, screen):
         disk = t.rd(self.p.disk, 0, t.IMAGE_BYTES)
