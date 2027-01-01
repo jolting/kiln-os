@@ -60,6 +60,8 @@ import logging
 
 # mm of filament a picked-up head's motion sensor always lets through
 SENSOR_LEFT_MIN = 5.
+# mm a Z adjust can be at most (_note_adjust). The heads are about 3 mm high
+MAX_ADJUST = 1.
 # What a head's two switches say (dock: in its dock; grip: seated against
 # the carriage)
 DOCKED, CARRIAGE, AWAY, CONFLICT = "docked", "carriage", "away", "conflict"
@@ -292,6 +294,11 @@ class MultiheadChange:
         # a new height for the mounted head and moves the live offset with it
         # keeps this in step
         self.applied_z = 0.
+        # A Z adjust made during a print stays with its head until the print
+        # ends: {head: mm}, put back at its next pick-up, never saved
+        self.print_adjust = {}
+        self.printer.register_event_handler("virtual_sdcard:reset_file",
+                                            self.print_adjust.clear)
         if self.tools > 1:
             self.printer.add_object('toolchanger', ToolchangerView(self))
             for n in range(self.tools):
@@ -301,7 +308,31 @@ class MultiheadChange:
         self.printer.register_event_handler("klippy:ready",
                                             self._handle_ready)
         self.register_commands("SELECT_TOOL", "UNSELECT_TOOL",
-                               "TOOLCHANGE_INFO")
+                               "TOOLCHANGE_INFO", "KILN_MOTION_REARM")
+        # The head's height is part of the live Z offset (_offset_step)
+        self.printer.load_object(config, 'gcode_move')
+        self.base_offset = self.gcode.register_command('SET_GCODE_OFFSET',
+                                                       None)
+        self.gcode.register_command(
+            'SET_GCODE_OFFSET', self.cmd_SET_GCODE_OFFSET,
+            desc="Set a virtual offset to g-code positions (Z= alone: on top"
+            " of the height of the head in use)")
+
+    def cmd_SET_GCODE_OFFSET(self, gcmd):
+        """Klipper's, but Z= without X= or Y= counts from the head's own
+        height: Mainsail's "clear" sends Z=0 MOVE=1, which took the height
+        away too and drove the nozzle that far (3 mm) into the part. Kiln's
+        own macros, which set the whole offset, give X=, Y= and Z="""
+        params = gcmd.get_command_parameters()
+        height = self.head_z_offset()
+        if (height and 'Z' in params and 'X' not in params
+                and 'Y' not in params):
+            params = dict(params, Z="%.6f" % (gcmd.get_float('Z') + height,))
+            # (Klipper's handler reads the parameters from the line again)
+            gcmd = self.gcode.create_gcode_command(
+                "SET_GCODE_OFFSET", "SET_GCODE_OFFSET " + " ".join(
+                    "%s=%s" % kv for kv in params.items()), params)
+        self.base_offset(gcmd)
 
     def read_enable(self, config):
         """Whether changes run; a printer's module may decide it otherwise"""
@@ -631,8 +662,30 @@ class MultiheadChange:
     def _offset_step(self, target):
         off = self.tool_offset(target) if target >= 0 else None
         off = off or (0., 0., 0.)
+        adjust = self.print_adjust.get(target, 0.) if self._in_print() else 0.
         return ('offset', "SET_GCODE_OFFSET X=%.4f Y=%.4f Z=%.4f MOVE=0"
-                % tuple(off), off[2])
+                % (off[0], off[1], off[2] + adjust), off[2])
+
+    def _in_print(self):
+        stats = self.printer.lookup_object('print_stats', None)
+        return stats is not None and stats.get_status(
+            self.reactor.monotonic()).get('state') in ('printing', 'paused')
+
+    def _note_adjust(self, number):
+        """Before a change: what somebody adjusted on the head in use"""
+        height = self.head_z_offset()
+        if number < 0 or not height or not self._in_print():
+            return
+        live = self.printer.lookup_object('gcode_move').get_status(
+            None)['homing_origin'][2]
+        adjust = round(live - height, 4)
+        if abs(adjust) > MAX_ADJUST:
+            # Not somebody's adjustment: the whole offset was set to 0 in
+            # between, height and all. Kept, it would lower this tool by its
+            # own height at the next change
+            self.print_adjust.pop(number, None)
+            return
+        self.print_adjust[number] = adjust
 
     def head_z_offset(self):
         """The part of the live Z offset that is the head's height: 0 after
@@ -705,6 +758,15 @@ class MultiheadChange:
                            sensor.detection_length)
                 sensor.filament_runout_pos -= sensor.detection_length - left
         sensor.runout_helper.filament_present = True
+
+    cmd_KILN_MOTION_REARM_help = ("The mounted head's filament motion sensor"
+                                  " watches from here again: T=")
+
+    def cmd_KILN_MOTION_REARM(self, gcmd):
+        number = gcmd.get_int('T', minval=0, maxval=self.tools - 1)
+        self.sensor_left.pop(number, None)
+        self.printer.lookup_object('toolhead').wait_moves()
+        self._reset_sensor(number)
 
     def _check(self, number, want):
         """The switches must read `want` within check_timeout s (polled,
@@ -816,6 +878,7 @@ class MultiheadChange:
                                           % (target,) if target >= 0
                                           else "no tool mounted"))
             return
+        self._note_adjust(current)
         steps = self.plan(current, target, back=back, put=put)
         self.last_plan = [self.describe(s) for s in steps]
         self.target_tool = target
