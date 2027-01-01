@@ -983,16 +983,19 @@ T0's) and each tool in `TOOLS=`, then runs `TOOL_ALIGN_RESULTS` and `TOOL_ALIGN_
 while a nozzle heats, and waits for every nozzle to cool below 50 °C (`variable_max_temp`). The
 setup wizard's tool offsets step runs it as its bed sensor way ([setup-wizard.md](../setup-wizard.md)),
 with an offer to heat each nozzle for cleaning first (`_KILN_NOZZLE_CLEAN_HEAT`) and
-`_KILN_BOWL_DONE` after (plate back on, Z homed again on it).
+`_KILN_BOWL_DONE` after (plate back on, Z homed again on it). A nozzle that passes but looks
+like it has plastic on it stops it with nothing saved (`TOOL_ALIGN_MEASURE ... CLEAN=1`). Abort
+ends it at the next touch, and nothing is saved. Aborted before the plate is back on, `_KILN_BOWL_ABORT` puts the tool back and
+leaves the axes not homed: Z was homed on the bare bed, lower than the plate.
 
 **The build plate check.** Before the pin's bowl measurement, the pin itself (Klipper's probe)
 probes straight down over the bowl's center from `safe_z` to `plate_check_z` (−0.6). Z homes
 on whatever is on the bed. With the plate off, the bed's cutout is open there and the pin meets
 nothing; with it on, the pin triggers on the plate at about Z 0, and the measurement stops
 ("is the build plate still on?") with the pin pressed only by its trigger travel. A nozzle
-(`TARGET=Tn`) is measured only after the pin has passed the check since the last restart or
-`TOOL_ALIGN_CLEAR`: with the plate on, a nozzle would meet it about 3 mm above where its search
-stops.
+(`TARGET=Tn`) is measured only after the pin has passed the check since the last restart,
+`TOOL_ALIGN_CLEAR` or homing of Z (the plate may be back on by then): with the plate on, a nozzle
+would meet it about 2 mm above where its search stops.
 
 **One measurement:** the toolhead travels at its height (raised to `safe_z` first if lower),
 lowers to `safe_z` over the nominal center, and opens the floor's bowl zone (below). There: a Z
@@ -1153,8 +1156,8 @@ the strand came off. `LOAD_FILAMENT`, `PURGE_FILAMENT` and resume end the same w
 
 Checked before anything heats or moves (each an error that names the fix): the parameters;
 the tool change loaded, enabled and not a dry run; dock and grip switches agree; a tool on the
-carriage with Z unhomed (`TOOL_RECOVER` first); the first tool has a measured nozzle height
-(`creator5_nozzle_floor`); the filament switch of every tool the file uses reads filament;
+carriage with Z unhomed (`TOOL_RECOVER` first); every tool the file uses has a measured nozzle
+height (`creator5_nozzle_floor`) and its filament switch reads filament;
 `LEVEL=0` has a saved mesh.
 Temperatures for other tools are kept for their changes ([Tool changes in a print](#tool-changes-in-a-print)).
 

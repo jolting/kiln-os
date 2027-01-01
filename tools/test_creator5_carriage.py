@@ -93,7 +93,9 @@ class World:
                 'enabled': True, 'centers': dict(
                     XY, PROBE=list(center) + [-1.9], **(xy or {}))
                 if center else {}, 'heights': dict(heights or HEIGHTS)},
-                plastic=lambda t: plastic, shift_heads=lambda dx, dy: w.moved.append((dx, dy))),
+                plastic=lambda t: plastic(t) if callable(plastic)
+                else plastic,
+                shift_heads=lambda dx, dy: w.moved.append((dx, dy))),
             'creator5_nozzle_floor': Obj(get_status=lambda e: {
                 'offsets': [[.05 * n, 0., z] for n, z in enumerate(
                     (3.05, 3.1, 3.2, None))],
@@ -172,6 +174,9 @@ class World:
         if self.fail and self.fail in script and self.fails > 0:
             self.fails -= 1
             raise CommandError("failed: " + script)
+
+    def _gcode_raw(self, script):
+        self.run_gcode(script)
 
     def ask(self, title, text, buttons, until=None):
         self.log.append("? " + title)
@@ -526,6 +531,51 @@ check("... a failed rim touch, the old X and Y kept: the heights are saved"
       and not any("AXES=XY" in x for x in w.log)
       and any("SAVE AXES=Z" in x for x in w.log)
       and at(w, "Build plate on") < 10 ** 6 and "X/Y" not in w.done)
+ASKED = "Is T0's nozzle clean?"
+TWO = {'sides': [0., .058, 0., 0., 0., .042, 0., 0.], 'around': False}
+
+
+def until_wiped():
+    """T0 with plastic the circle check doesn't see, until it is wiped"""
+    dirty = ['T0']
+    return dict(plastic=lambda t: TWO if t in dirty else None,
+                hands={"Wipe T0": lambda w: dirty.clear()})
+
+
+w, m, err = go(answers={"nozzles clean": "ok"}, **until_wiped(), **H)
+check("... measured, but it looks like plastic: asked, cleaned (the first"
+      " choice), measured again, saved", err is None
+      and sum(ASKED in x for x in w.log) == 1
+      and [x for x in w.log if x in RIM] == [RIM[0]] + RIM
+      and at(w, ASKED) < at(w, "T0: clean its nozzle") < at(w, "AXES=XY"))
+w, m, err = go(answers={"nozzles clean": "ok", ASKED: "use"},
+               **until_wiped(), **H)
+check("... it is clean: used as measured", err is None
+      and [x for x in w.log if x in RIM] == RIM
+      and not any("clean its nozzle" in x for x in w.log)
+      and any("AXES=XY" in x for x in w.log))
+w, m, err = go(answers={"nozzles clean": "ok", ASKED: ["again", "use"]},
+               **until_wiped(), **H)
+check("... measured again as it is: asked again", err is None
+      and sum(ASKED in x for x in w.log) == 2)
+
+
+class Pressed(World):
+    """Abort pressed while T1 is picked up"""
+    def run_gcode(self, script):
+        super().run_gcode(script)
+        if script.startswith("SELECT_TOOL T=1") and not self.abort_requested:
+            self.on, self.abort_requested = 1, True
+            raise CommandError("Aborted")
+
+
+World, plain = Pressed, World
+w, m, err = go(answers={"nozzles clean": "ok"}, **H)
+World = plain
+i = at(w, "SELECT_TOOL T=1")
+check("Abort during a pick-up: the tool goes back while Z still counts",
+      err == "Aborted" and w.on == -1 and w.log[i + 1] == "_KILN_BED_CLEAR Z=10"
+      and "UNSELECT" in w.log[i + 2] and w.cleared == "z")
 w, m, err = go(answers={"nozzles clean": "ok"}, fail=(RIM[2], 1), **H)
 check("... cleaned (the first choice): on from that tool, then saved",
       err is None and [x for x in w.log if x in RIM]

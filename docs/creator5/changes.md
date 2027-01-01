@@ -6,6 +6,15 @@ v1.3.1-rc8 are in `CHANGELOG.md`.
 
 ## Unreleased
 
+- **calibration on the bowl, several faults fixed.** Each was seen in the simulator before the fix and is gone there after it:
+  - The setup's Bed sensor way saved every nozzle height 0.085 mm too low (`height_correction` was left out). The Calibration page's Nozzle heights was right.
+  - Abort works within seconds in the bowl measurement and in Motor ripple. Before, both ran on to their end, and the bowl's values were still saved.
+  - After an abort with the build plate off, Z no longer counts as homed on the bare bed, and a tool being picked up goes back to its dock.
+  - "Don't keep them" in Motor ripple puts the old corrections back. Before, the next save of anything kept the new ones.
+  - A nozzle is no longer measured on the bowl once Z was homed again: the plate may be back on.
+  - A nozzle with plastic that still measures like a clean one is asked about, and in the setup's Bed sensor way measured again after cleaning (on our printer T0 passed like that twice, 0.13 mm off).
+  - A print that uses a tool without a measured height is refused, whichever tool it is. Before, only the first tool was checked.
+
 - **a dirty nozzle no longer ends the measurement on the bowl.** The page stays, says which tool couldn't be measured, and offers to clean that one and go on, to measure it again as it is, or to keep the old values. The page shows where on the nozzle something sticks out, seen from below. The tools already measured stay measured, and the run always ends with the build plate back on.
 
 - **the four tools switch themselves on.** Until now tool changes were off and `T0` to `T3` missing until the owner edited `printer.cfg`, so a new owner couldn't start any print. Now the guided run on the Calibration page checks this printer's docks and tries every tool once, and with that they are on. Before it, a print stops before anything moves and says what to do. A printer with `enable: True` in `printer.cfg` stays as it is.

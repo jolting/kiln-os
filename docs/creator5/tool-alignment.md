@@ -204,6 +204,16 @@ rim 0.092 and 0.102 mm too far out all around, clean nozzles at most 0.045. From
 named and drawn on the screen, from 0.07 the whole tip. A lump on one side also moves the circle's
 center, so the side across from it can read early too: of two opposite sides it may be only one.
 
+**A nozzle that passes all the same.** Later that day T0 passed twice with plastic on it: its
+circle looked right, but sat 0.13 mm toward the back. Every other tool's X/Y counts from T0's, so
+all would have been saved that far off. Both circles were smaller than the pin's (0.063 and
+0.079 mm) and early at the same two places, 45° and 225° (0.04 to 0.07 mm): two lumps across from
+each other. 14 clean circles were 0.009 to 0.045 mm larger than the pin's. So a tool measured for
+X/Y whose circle is 0.04 mm or more smaller, or that shows plastic by the numbers above, is asked
+about too ("Is T0's nozzle clean?"): clean it, measure again, or go on with it. The setup's Bed
+sensor way (`KILN_ALIGN_BOWL`) saves without asking, so there it stops instead. In the simulator
+plastic that moves a tool by 0.07 mm or more is noticed; about 0.05 mm can still pass.
+
 ## Open
 
 - The `TARGET`s the app sends, and the nozzles' start points.

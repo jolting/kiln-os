@@ -320,7 +320,7 @@ class Creator5Carriage:
             return
         settings = self.printer.lookup_object('configfile').get_status(
             None)['settings']
-        self.printer.lookup_object('gcode').run_script(
+        self.setup._gcode_raw(
             "SET_IDLE_TIMEOUT TIMEOUT=%g" % (
                 settings['idle_timeout']['timeout'],))
 
@@ -503,8 +503,7 @@ class Creator5Carriage:
             self._mark(n, 'now')
             s.status("T%d: picking it up and putting it back" % (n,),
                      progress=.7 + .05 * n, action="moving")
-            s.run_gcode(self.pick_gcode.format(tool=n,
-                                               speed=self.dock_speed))
+            self._pick_up(n, self.dock_speed)
             s.run_gcode(self.drop_gcode.format(tool=n,
                                                speed=self.dock_speed))
             self._mark(n, 'done')
@@ -954,7 +953,7 @@ class Creator5Carriage:
                 [("T%d is clean, heater off" % (n,), "ok", "primary")],
                 until=back)
         finally:
-            self.printer.lookup_object('gcode').run_script(
+            self.setup._gcode_raw(
                 "KILN_TOOL_TEMP T=%d S=0" % (n,))
 
     def _put_back(self, n, how=None):
@@ -1024,11 +1023,31 @@ class Creator5Carriage:
                        [("They are clean", "ok", "primary")])
         self._docked()
 
-    def _each_tool(self, what, gcode):
+    def _pick_up(self, n, speed):
+        """Tool n onto the carriage; an abort meanwhile puts it back, while Z
+        still counts as homed"""
+        try:
+            self.setup.run_gcode(self.pick_gcode.format(tool=n, speed=speed))
+        except Exception:
+            tc = self.printer.lookup_object('creator5_toolchange')
+            if (getattr(self.setup, 'abort_requested', False) is True
+                    and not self.printer.is_shutdown()
+                    and tc.mounted() == n):
+                raw = self.setup._gcode_raw
+                try:
+                    raw("_KILN_BED_CLEAR Z=10")
+                    raw(self.drop_gcode.format(tool=n, speed=speed))
+                except self.printer.command_error:
+                    logging.exception("creator5_carriage: T%d not put back",
+                                      n)
+            raise
+
+    def _each_tool(self, what, gcode, rim=False):
         """Every tool in turn picked up, measured with gcode, put back. One
         that can't be measured (mostly plastic on its nozzle) is cleaned and
-        measured again on the spot, the others stay measured. False: the
-        owner gave up on it"""
+        measured again on the spot, the others stay measured; rim: the same
+        offered when its touches on the rim passed but look like plastic.
+        False: the owner gave up on it"""
         s = self.setup
         self._mark(None, '')
         for n in range(TOOLS):
@@ -1037,7 +1056,7 @@ class Creator5Carriage:
                 s.status("T%d: %s" % (n, what), progress=.4 + .1 * n,
                          action="measuring")
                 s.run_gcode("_KILN_BED_CLEAR Z=10")
-                s.run_gcode(self.pick_gcode.format(tool=n, speed=20))
+                self._pick_up(n, 20)
                 why = None
                 try:
                     s.run_gcode(gcode % (n,))
@@ -1050,25 +1069,40 @@ class Creator5Carriage:
                     # Back in its dock also after a failed touch or Abort,
                     # while Z still counts as homed
                     if not self.printer.is_shutdown():
-                        gc = self.printer.lookup_object('gcode')
-                        gc.run_script("_KILN_BED_CLEAR Z=10")
-                        gc.run_script(self.drop_gcode.format(speed=20))
-                if why is None:
+                        raw = s._gcode_raw
+                        raw("_KILN_BED_CLEAR Z=10")
+                        raw(self.drop_gcode.format(speed=20))
+                found = self.printer.lookup_object(
+                    'creator5_tool_align').plastic("T%d" % (n,)) \
+                    if rim or why is not None else None
+                if why is None and found is None:
                     break
-                if not self._not_measured(n, why):
+                key = self._not_measured(n, why, found)
+                if key == "use":
+                    break
+                if key == "keep":
                     self._mark(n, 'skip')
                     return False
             self._mark(n, 'done')
         return True
 
-    def _not_measured(self, n, why):
-        """Tool n couldn't be measured: cleaned first or not, True to measure
-        it again; False: the old values stay"""
-        found = self.printer.lookup_object(
-            'creator5_tool_align').plastic("T%d" % (n,))
-        logging.info("creator5_carriage: T%d not measured: %s; plastic: %s",
-                     n, why, found)
-        if found is None:
+    def _not_measured(self, n, why, found):
+        """Tool n couldn't be measured (why), or was, but plastic shows
+        (found). "clean" (done here) and "again": to measure again, "keep":
+        the old values stay, "use": what was measured is fine"""
+        logging.info("creator5_carriage: T%d: %s; plastic: %s", n,
+                     why or "measured", found)
+        title = "T%d couldn't be measured" % (n,)
+        last = ("Keep old values", "keep")
+        if why is None:
+            title = "Is T%d's nozzle clean?" % (n,)
+            last = ("It is clean, go on", "use")
+            text = ["It was measured, but it looks as if a little plastic"
+                    " sticks out %s, often too small to see. Every other"
+                    " tool's X and Y count from T0's, and a tenth of a"
+                    " millimeter shows in a print." % (where(found),),
+                    "Wipe the nozzle all around, then it is measured again."]
+        elif found is None:
             text = ["Its nozzle didn't touch the bowl evenly. Mostly that is"
                     " a bit of plastic on the tip or its sides, sometimes too"
                     " small to see. Wipe it all around.",
@@ -1083,15 +1117,14 @@ class Creator5Carriage:
                     "The tools measured before it stay measured."]
         self.plastic = found and dict(found, tool=n)
         try:
-            key = self.setup.ask("T%d couldn't be measured" % (n,), text,
+            key = self.setup.ask(title, text,
                 [("Clean T%d" % (n,), "clean", "primary"),
-                 ("Measure T%d again" % (n,), "again"),
-                 ("Keep old values", "keep")])
+                 ("Measure T%d again" % (n,), "again"), last])
         finally:
             self.plastic = None
         if key == "clean":
             self._clean_one(n)
-        return key != "keep"
+        return key
 
     def _clean_one(self, n):
         """Tool n cleaned with the plate off, in the middle of a measurement.
@@ -1138,7 +1171,7 @@ class Creator5Carriage:
 
     def _xy_once(self):
         if not self._each_tool("its X and Y on the bowl",
-                               "TOOL_ALIGN_MEASURE TARGET=T%d"):
+                               "TOOL_ALIGN_MEASURE TARGET=T%d", rim=True):
             return "keep"
         centers = self._status('creator5_tool_align')['centers']
         old = self._status('creator5_nozzle_floor')['offsets']
@@ -1204,14 +1237,14 @@ class Creator5Carriage:
 
     def _make_safe(self):
         """After a failure, a "no" or Abort (s.run_gcode would stop at once
-        on Abort: straight to G-code here)"""
+        on Abort: _gcode_raw, which also knows a step run with WAIT=1)"""
         gcode = self.printer.lookup_object('gcode')
         if self.printer.is_shutdown():
             return
         if self.looking:
             self.looking = False
             try:
-                gcode.run_script("TOOL_DOCK_LOOK OUT=1 SPEED=20")
+                self.setup._gcode_raw("TOOL_DOCK_LOOK OUT=1 SPEED=20")
             except self.printer.command_error:
                 logging.exception("creator5_carriage: no way out of the dock")
             self.printer.lookup_object(

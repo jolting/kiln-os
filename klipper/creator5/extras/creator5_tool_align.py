@@ -48,9 +48,9 @@
 #   #speed: 5               # touching speed (mm/s)
 #   #travel_speed: 50       # moves between touches (mm/s)
 #   #retract: 1.0           # back off after a touch (mm)
-#   #height_correction: 0   # added to every nozzle height TOOL_ALIGN_HEIGHT
-#                           # gives (mm): the pin and a nozzle's tip meet the
-#                           # cup's floor differently than a flat plate, so
+#   #height_correction: 0   # added to every nozzle height (TOOL_ALIGN_HEIGHT,
+#                           # TOOL_ALIGN_SAVE), mm: the pin and a nozzle's
+#                           # tip meet the cup's floor differently than a flat plate, so
 #                           # the bowl reads a little low against the paper
 #                           # test (0.075-0.11 on our unit)
 #   #plate_check_z: -0.6    # the build plate check: how far below Z 0 the
@@ -87,8 +87,9 @@
 # Z 0 and the pin triggers on it, which stops the measurement ("is the
 # build plate still on?") with the pin pressed only by its trigger travel.
 # A nozzle is measured only after the pin has passed the check since the
-# last restart or TOOL_ALIGN_CLEAR: with the plate on, a nozzle would meet
-# it about 3 mm above where its search stops.
+# last restart, TOOL_ALIGN_CLEAR or homing of Z (the plate may be back on
+# by then): with the plate on, a nozzle would meet it about 2 mm above where
+# its search stops.
 #
 # The bowl sits in a cutout of the bed, below its surface. The toolhead
 # travels at its height (raised to safe_z first if lower), lowers to safe_z
@@ -154,6 +155,11 @@ MAX_FLOOR_SPREAD = 0.04
 # around with a film on the tip
 EARLY_SIDE = 0.06
 EARLY_ALL = 0.07
+# ... or the circle that much smaller than the pin's: plastic on two sides
+# that still passes as a circle, 0.1 mm off its place. T0 did so twice that
+# day, 0.063 and 0.079 smaller, 0.04 to 0.07 early at the same two places;
+# 14 clean circles were 0.009 to 0.045 larger than the pin's
+SMALLER, EARLY_TWO = 0.04, 0.04
 
 
 def off_circle(points):
@@ -206,6 +212,15 @@ class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
                 self.endstop = ppins.setup_pin(
                     'endstop', config.get('pin', '^!levelboard:PD0'))
         self.register_commands("TOOL_ALIGN_QUERY", "TOOL_ALIGN_HEIGHT")
+        # (Z homes through the probe, which sends no home_rails_end)
+        self.printer.register_event_handler('homing:home_axes',
+                                            self._handle_home_axes)
+
+    def _handle_home_axes(self, homing_state):
+        # Z homes again once the plate is back on: what the pin found before
+        # doesn't count any more
+        if 2 in homing_state.get_axes():
+            self.plate_off = False
 
     # What kiln_multihead_align asks of a printer
     def nominal(self, target):
@@ -255,6 +270,26 @@ class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
     def lowest_z(self, target):
         z_low = max(self.safe_z - self.z_search, self.bowl_min_z)
         return z_low if target == "PROBE" else max(z_low, self.nozzle_z_min)
+
+    def cmd_TOOL_ALIGN_MEASURE(self, gcmd):
+        kiln_multihead_align.MultiheadAlign.cmd_TOOL_ALIGN_MEASURE(self, gcmd)
+        # CLEAN=1 (KILN_ALIGN_BOWL, which saves without asking): one that
+        # passed but looks like plastic doesn't count
+        target = gcmd.get('TARGET').upper()
+        if (gcmd.get_int('CLEAN', 0) and target != "PROBE"
+                and self.plastic(target) is not None):
+            self.centers.pop(target, None)
+            raise gcmd.error(
+                "%s was measured, but it looks as if a little plastic sticks"
+                " out on its nozzle: wipe it all around, then measure again."
+                " Nothing was saved. (If it is clean: Calibration, X and Y of"
+                " the nozzles, can go on with it)" % (target,))
+
+    def t0_height(self, off, store):
+        z = kiln_multihead_align.MultiheadAlign.t0_height(self, off, store)
+        # As TOOL_ALIGN_HEIGHT: the bowl reads lower than the paper test. A
+        # saved height (no pin measured) has it already
+        return z + self.height_correction if "PROBE" in off else z
 
     def after_words(self):
         return ["The bowl is measured with the build plate off: home Z"
@@ -474,8 +509,10 @@ class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
         the rim against the pin's on the same rim (which isn't quite round):
         {'sides': mm per touch, the first toward +X, on around by +Y, 0 for a
         side that is fine; 'around': the rim met too far out everywhere}, or
-        None where nothing stands out. A lump on one side also moves the
-        circle's center, so the side across may read early too"""
+        None where nothing stands out. Also after a measurement that passed:
+        two small lumps can still make a circle, a smaller one. A lump on one
+        side also moves the circle's center, so the side across may read
+        early too"""
         mine, pin = (self.touched.get(t) for t in (target, "PROBE"))
         if not mine or not pin or len(mine) != len(pin):
             return None
@@ -484,8 +521,13 @@ class Creator5ToolAlign(kiln_multihead_align.MultiheadAlign):
         except FitError:
             return None
         early = [p - m for m, p in zip(mine, pin)]
-        sides = [round(e, 3) if e >= EARLY_SIDE else 0. for e in early]
+        smaller = r_pin - r >= SMALLER
+        least = EARLY_TWO if smaller else EARLY_SIDE
+        sides = [round(e, 3) if e >= least else 0. for e in early]
         around = r - r_pin >= EARLY_ALL
+        if smaller and not any(sides):
+            i = early.index(max(early))
+            sides[i] = round(early[i], 3)
         if not around and not any(sides):
             return None
         return {'sides': sides, 'around': around}

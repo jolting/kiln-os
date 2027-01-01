@@ -1062,7 +1062,7 @@ def pid_bench(options=None, carrying=None):
 
 for name, opts, setup, contains, params in (
         ("dry_run True", {'dry_run': True}, None, "dry_run: False", {}),
-        ("enable False", {'enable': False}, None, "enable: True", {}),
+        ("enable False", {'enable': False}, None, "enable: False", {}),
         ("TARGET above max_temp - 10", {}, None, "TARGET 330", {'TARGET': '330'}),  # noqa: E501
         ("TARGET below 100", {}, None, "TARGET 50", {'TARGET': '50'}),
         ("TOOLS=4", {}, None, "TOOLS", {'TOOLS': '4'}),

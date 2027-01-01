@@ -205,7 +205,7 @@ class Setup:
         pass
 
     def run_gcode(self, script):
-        if script == "MOTOR_RIPPLE_CALIBRATE":
+        if script == "MOTOR_RIPPLE_CALIBRATE HOLD=1":
             self.r.results = {'stepper_x': (72501., 3558.),
                               'stepper_y': (62661., 7569.)}
             self.r.rough = self.runs.pop(0)

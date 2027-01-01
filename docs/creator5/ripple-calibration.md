@@ -138,7 +138,10 @@ passes; its neighbors' took it from 3,291 to 99 nm (2026-12-31). X and Y togethe
 on our printer, Z about 6. The new terms are in use at once. Run `MOTOR_RIPPLE_MEASURE` again to
 see the difference.
 
-`SAVE_CONFIG` keeps them in `printer.cfg` as `ripple_1` to `ripple_8` plus `sense_offset`. A
+The guided run saves only on Save: after "Don't keep them", Abort or an error the old corrections are
+in use again, and nothing waits for a `SAVE_CONFIG`.
+
+From the console, `SAVE_CONFIG` keeps them in `printer.cfg` as `ripple_1` to `ripple_8` plus `sense_offset`. A
 printer's own `ripple_N` replaces the shipped `default_ripple_N`. To go back to the defaults,
 delete that motor's `ripple_N` and `sense_offset` lines from the `#*#` block at the end of
 `printer.cfg` and restart Klipper.

@@ -379,6 +379,7 @@ class RippleCalibrate:
                                             note_valid=False)
         self.printer.load_object(config, 'motion_report')
         self.results = {}     # motor -> (nm before, nm after), the last run
+        self.hold = None      # the guided run: what SAVE_CONFIG would keep
         self._caps = {}       # terms signature -> (Capture, passes, orders)
         self._settled = None  # the last capture's motor, speed and 1x terms
         self.tool = -1
@@ -425,6 +426,55 @@ class RippleCalibrate:
             s.result("skipped, the corrections in use stay")
             s.step_done("Motor ripple: skipped")
             return
+        # Nothing waits to be saved before Save: whatever saves next (a PID
+        # run, the wizard's end) would keep what was dropped or aborted
+        self.hold, before, kept = {}, self._terms(), False
+        try:
+            kept = self._guided(s)
+            if kept:
+                configfile = self.printer.lookup_object('configfile')
+                for (section, option), value in sorted(self.hold.items()):
+                    configfile.set(section, option, value)
+        finally:
+            self.hold = None
+            if not kept:
+                self._put_back(before)
+        if kept:
+            s.save_and_restart("Saving the motor corrections")
+        s.result("not kept")
+        s.step_done("Motor ripple: not kept, the old corrections are in use"
+                    " again")
+
+    def _terms(self):
+        """The X and Y motors' corrections in use"""
+        motors = [self.printer.lookup_object('creator5_motor ' + n, None)
+                  for n in XY_STEPPERS]
+        return [(m, m.sense_offset, list(m.ripple), list(m.knots))
+                for m in motors if m is not None]
+
+    def _put_back(self, before):
+        """The corrections as they were before the run (_terms)"""
+        if self.printer.is_shutdown():
+            return
+        for m, offset, ripple, knots in before:
+            try:
+                if offset != m.sense_offset:
+                    if offset is None:      # learned on, from what it is now
+                        a, b, _ = m.read_offset()
+                        m.set_offset(a, b, True)
+                    else:
+                        m.set_offset(offset[0], offset[1], False)
+                for k, (term, schedule) in enumerate(zip(ripple, knots), 1):
+                    if schedule:
+                        m.set_ripple_schedule(k, schedule)
+                    else:
+                        m.set_ripple(k, term)
+            except Exception:
+                logging.exception("creator5_ripple_calibrate: %s's old"
+                                  " correction not put back", m.stepper_name)
+
+    def _guided(self, s):
+        """Measured until the owner saves it (True) or not"""
         s.status("Homing", progress=.02, action="homing")
         tc = self.printer.lookup_object('creator5_toolchange', None)
         if tc is not None and tc.mounted() >= 0:
@@ -434,7 +484,7 @@ class RippleCalibrate:
         s.status("Measuring and correcting X, then Y", progress=.1,
                  action="measuring")
         while True:
-            s.run_gcode("MOTOR_RIPPLE_CALIBRATE")
+            s.run_gcode("MOTOR_RIPPLE_CALIBRATE HOLD=1")
             got = [(n[-1].upper(),) + verdict(*self.results[n])
                    for n in XY_STEPPERS if n in self.results]
             rough = ["%s motor at %s" % (n[-1].upper(), t)
@@ -452,8 +502,8 @@ class RippleCalibrate:
                             " the other corrections are good either way."
                             % (", ".join(rough),))
             text.append("The new corrections are in use now. Save keeps them"
-                        " and restarts Klipper; without it they are gone at"
-                        " the next restart.")
+                        " and restarts Klipper; Don't keep them puts the old"
+                        " ones back.")
             again = not fine or bool(rough)
             key = s.ask("The motors changed only a little" if not fine
                         else "The motors are calibrated, but not everywhere"
@@ -464,14 +514,9 @@ class RippleCalibrate:
                            + (() if again else ("primary",)),
                            ("Don't keep them", "drop")])
             if key != "again":
-                break
+                return key == "save"
             s.status("Measuring and correcting X, then Y", progress=.1,
                      action="measuring")
-        if key == "save":
-            s.save_and_restart("Saving the motor corrections")
-        s.result("not kept")
-        s.step_done("Motor ripple: not kept, the old corrections are back"
-                    " after a restart")
 
     cmd_CALIBRATE_help = ("Measure the X/Y (or STEPPER=stepper_z) motors'"
                           " ripple correction with the accelerometer"
@@ -662,6 +707,13 @@ class RippleCalibrate:
         return (m.stepper_name, v) + tuple(
             term_at(m, k, v, d) for k in ks for d in range(len(DIRS)))
 
+    def _check_abort(self):
+        """Abort on the guided run that started this: one G-code command
+        holds the whole calibration, so it has to ask itself"""
+        setup = self.printer.lookup_object('kiln_setup', None)
+        if getattr(setup, 'abort_requested', False) is True:
+            raise self.printer.command_error("Motor ripple: aborted")
+
     def _capture(self, chip, dq, m, v, path, orders, passes=PASSES,
                  reuse=False, settle=None):
         """Phasors of ORDERS for motor m at v (mm/s) over PASSES passes
@@ -675,6 +727,7 @@ class RippleCalibrate:
                              m.stepper_name, v)
                 return cap
         import numpy as np
+        self._check_abort()
         reactor = self.printer.get_reactor()
         t0 = reactor.monotonic()
         toolhead = self.printer.lookup_object('toolhead')
@@ -689,6 +742,7 @@ class RippleCalibrate:
                       and m.sense_offset is None else 0.)
         self._settled = sig1
         for _ in range(int(math.ceil(settle / (2. * pass_s)))):
+            self._check_abort()
             toolhead.manual_move(p1, u)
             toolhead.manual_move(p0, u)
         toolhead.wait_moves()
@@ -813,6 +867,8 @@ class RippleCalibrate:
     def cmd_CALIBRATE(self, gcmd):
         passes = gcmd.get_int('PASSES', 3, minval=1, maxval=4)
         sweep = gcmd.get_int('SWEEP', 0, minval=0, maxval=1)
+        # The guided run's own: not one from the console while it asks
+        held = self.hold if gcmd.get_int('HOLD', 0) else None
         # (checked before anything moves)
         motors = self._motors(gcmd, True)
         if sweep and is_z(motors[0]):
@@ -847,10 +903,14 @@ class RippleCalibrate:
             gcmd.respond_info("%s: ripple %.0f nm -> %.0f nm, %s" % (
                 m.stepper_name, before, after, verdict(before, after)[0]))
             for option, value in sorted(m.ripple_options().items()):
-                configfile.set('creator5_motor ' + m.stepper_name, option,
-                               value)
+                section = 'creator5_motor ' + m.stepper_name
+                if held is None:
+                    configfile.set(section, option, value)
+                else:
+                    held[(section, option)] = value
         gcmd.respond_info("MOTOR_RIPPLE_CALIBRATE: done, the terms are in"
-                          " use; SAVE_CONFIG keeps them")
+                          " use" + ("; SAVE_CONFIG keeps them"
+                                    if held is None else ""))
 
     def _learn_offset(self, gcmd, m, path):
         """m's sense offset learned with 1x off over LEARN_S at
@@ -865,6 +925,7 @@ class RippleCalibrate:
         toolhead.manual_move(p0, TRAVEL_SPEED)
         pass_s = self._dist(p0, p1) / u
         for _ in range(int(math.ceil(LEARN_S / (2. * pass_s)))):
+            self._check_abort()
             toolhead.manual_move(p1, u)
             toolhead.manual_move(p0, u)
         toolhead.wait_moves()

@@ -891,6 +891,9 @@ refused("switches disagree", lambda s: setattr(s, 'mounted', -2), START,
 refused("first tool without a measured height",
         lambda s: s.sources.__setitem__(1, 'default'), START,
         "no measured nozzle height")
+refused("another tool the file uses without one",
+        lambda s: s.sources.__setitem__(2, 'default'),
+        START + " T2_TEMP=220", "T2 has no measured nozzle height")
 refused("first tool's filament switch empty",
         lambda s: s.filament.__setitem__(1, False), START,
         "LOAD_FILAMENT T=1")
@@ -1567,6 +1570,12 @@ check("ends with T2 at its kept 240, T1 at its idle 170, the unused off",
       s.targets['extruder2'] == 240. and s.targets['extruder1'] == 170.
       and s.targets['extruder'] == 0. and s.targets['extruder3'] == 0.)
 check("no request to heat a docked tool", s.docked_heat_requests == [])
+s2 = change_sim()
+s2.sources[2] = 'default'
+err = attempt(s2, "_KILN_TOOL_CHANGE T=2")
+check("to a tool without a measured height: refused, nothing moved (%s)"
+      % (err,), "no measured nozzle height" in (err or "")
+      and s2.mounted == 1)
 s2 = change_sim()
 s2.targets['extruder3'] = 200.      # docked T3 heated (the screen, a file)
 s2.targets['extruder'] = 150.       # docked T0 at a standby temperature

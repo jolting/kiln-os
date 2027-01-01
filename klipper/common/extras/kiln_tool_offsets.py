@@ -17,7 +17,9 @@
 # warning (sensor_warning: on the Creator 5, take the build plate off) to
 # confirm; after it, a second one (sensor_after: put the plate back) and
 # sensor_after_gcode (home Z again on the plate). A failed measurement asks
-# the same before the step fails.
+# the same before the step fails. An abort between the measurement's start
+# and the plate back on runs sensor_abort_gcode instead: nothing may go on
+# with a Z homed without the plate.
 #
 # The commands are the printer's: this module only asks, in order, and
 # keeps the result. Options:
@@ -36,6 +38,7 @@
 #   sensor_after:   to do after it, confirmed with a button (optional)
 #   sensor_after_ready: that button's label
 #   sensor_after_gcode: runs once sensor_after is confirmed (optional)
+#   sensor_abort_gcode: runs when it ends before that (optional)
 #   clean_gcode:    heats tool {tool} where it can be wiped clean by hand;
 #                   offered before the sensor (clean_offer), each tool in
 #                   turn, then clean_text asks to wipe it (optional)
@@ -44,6 +47,7 @@
 # Copyright (C) 2026  Kiln OS contributors
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+import logging
 
 XY_TEXT = ("Each tool prints a small test piece, then the printer measures"
            " them and saves each tool's X/Y correction. The bed and the"
@@ -98,6 +102,7 @@ class KilnToolOffsets:
         self.sensor_after = config.get('sensor_after', '')
         self.sensor_after_ready = config.get('sensor_after_ready', 'Done')
         self.sensor_after_gcode = config.get('sensor_after_gcode', '')
+        self.sensor_abort_gcode = config.get('sensor_abort_gcode', '')
         if self.sensor_gcode:
             _check_template(config, 'sensor_gcode', self.sensor_gcode,
                             tools="0,1")
@@ -175,6 +180,23 @@ class KilnToolOffsets:
             s.status("Getting ready again", progress=.95)
             s.run_gcode(self.sensor_after_gcode)
 
+    def _left_open(self):
+        """It ended with the plate still off (s.run_gcode would stop at once
+        on Abort: _gcode_raw, which also knows a step run with WAIT=1)"""
+        if not self.sensor_abort_gcode:
+            return
+        try:
+            self.setup._gcode_raw(self.sensor_abort_gcode)
+        except self.printer.command_error as e:
+            # (a tool that doesn't go back into its dock, say): the Z without
+            # the plate must not count all the same
+            logging.exception("kiln_tool_offsets: sensor_abort_gcode")
+            self.printer.lookup_object('toolhead').get_kinematics(
+                ).clear_homing_state("z")
+            self.printer.lookup_object('gcode').respond_info(
+                "%s\nZ was homed without the build plate and counts as not"
+                " homed now: put the plate back on, then home again" % (e,))
+
     def _clean(self, tools):
         s = self.setup
         key = s.ask("Clean the nozzles", [self.clean_offer],
@@ -203,18 +225,25 @@ class KilnToolOffsets:
         s.ask("Before the bed sensor", [self.sensor_warning],
               [(self.sensor_ready, "ready", "primary")])
         s.status("Bed sensor: measuring", progress=.1, action="measuring")
+        back = False
         try:
-            s.run_gcode(self.sensor_gcode.format(
-                tools=",".join(str(n) for n in tools)))
-        except self.printer.command_error:
-            # The plate is still off: say so before the step fails (an
-            # abort ends the question at once)
             try:
-                self._plate_back()
+                s.run_gcode(self.sensor_gcode.format(
+                    tools=",".join(str(n) for n in tools)))
             except self.printer.command_error:
-                pass
-            raise
-        self._plate_back()
+                # The plate is still off: say so before the step fails (an
+                # abort ends the question at once)
+                try:
+                    self._plate_back()
+                    back = True
+                except self.printer.command_error:
+                    pass
+                raise
+            self._plate_back()
+            back = True
+        finally:
+            if not back and not self.printer.is_shutdown():
+                self._left_open()
         self.last = "bed sensor: %s measured" % (
             ", ".join("T%d" % (n,) for n in tools),)
         s.result(self.last)
