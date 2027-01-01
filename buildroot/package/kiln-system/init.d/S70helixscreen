@@ -43,6 +43,13 @@ start)
 		echo "helixscreen: off (remove /data/ad5x/helixscreen.disable to start it)"
 		exit 0
 	fi
+	# The panel asks for something only the owner can do before anything else
+	# works (the Creator 5's boards: switch the printer off and on,
+	# creator5-mcu): the screen would cover it with "disconnected"
+	if [ -e /run/ad5x/screen-hold ]; then
+		echo "helixscreen: not started, the panel shows what to do first"
+		exit 0
+	fi
 	# $D/.helixscreen: settings backups ($HOME/.helixscreen; /var/lib is read-only)
 	mkdir -p $D/config $D/cache $D/.helixscreen ${LOG%/*}
 	# The seed (fresh install only) has the stock touch range but no valid

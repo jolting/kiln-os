@@ -218,6 +218,7 @@ class Test(unittest.TestCase):
         p = self.printer("stock", "warm")
         self.assertEqual(p.run(), 1)
         self.assertEqual(p.file("run/ad5x/mcu-state"), "power-cycle")
+        self.assertIsNotNone(p.file("run/ad5x/screen-hold"))
         self.assertIsNone(p.file("data/ad5x/klipper.enable"))
         self.assertIn("early", p.st["log"])
         self.assertTrue(os.path.exists(p.armed), "the newest control folder is armed")
@@ -285,6 +286,7 @@ class Test(unittest.TestCase):
         p.st["bad"] = ["eboard"]
         self.assertEqual(p.run(), 1)
         self.assertEqual(p.file("run/ad5x/mcu-state"), "failed")
+        self.assertIsNone(p.file("run/ad5x/screen-hold"))
         self.assertIsNone(p.file("data/ad5x/klipper.enable"))
         self.assertEqual(p.st["boards"]["levelboard"]["fw"], WANT)
         self.assertIn("early", p.st["log"], "the screen asks to switch off: this start counts first")

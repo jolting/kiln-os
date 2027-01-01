@@ -266,9 +266,8 @@ Moonraker, its 13 shared patches, `moonraker.conf` and both Kiln components (`ki
 `kiln_lanes.py`) are the same files in both images. The printer difference is runtime only: the
 feature list and the `model` field above (`docs/api.md`). On the Creator 5 `S68ad5x-update-agent`
 runs in its device mode (`docs/devices.md`, "Root agent"): a plugin's root scripts and Moonraker's
-restart for plugins; an install is refused (no installer in the image), and the other agent
-requests (services, reboot, shutdown, web UI) are not answered: 503 after Moonraker's wait, as on
-the Neptune 4 Max.
+restart for plugins, a reboot, a shutdown and the service buttons; an install is refused (no
+installer in the image). The web UI switch is the AD5X's only: 503 after Moonraker's wait.
 
 ## Plugins
 

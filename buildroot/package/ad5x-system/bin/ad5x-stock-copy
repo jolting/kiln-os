@@ -92,8 +92,10 @@ done
 ( cd "$SRC" && sha256sum -c SHA256SUMS >/dev/null 2>&1 ) || fail "$SRC doesn't match its SHA256SUMS"
 files="kernel.img rootfs.squashfs SHA256SUMS"
 [ -f "$SRC/MANIFEST.txt" ] && files="$files MANIFEST.txt"
-# The Creator 5's first installer saved the other slot's kernel too
+# The Creator 5's first installer saved the other slot's kernel too, and its
+# root where that differs
 [ -f "$SRC/kernel2.img" ] && grep -q ' \*\{0,1\}kernel2.img$' "$SRC/SHA256SUMS" && files="$files kernel2.img"
+[ -f "$SRC/rootfs2.squashfs" ] && grep -q ' \*\{0,1\}rootfs2.squashfs$' "$SRC/SHA256SUMS" && files="$files rootfs2.squashfs"
 if [ -f "$SRC/boot.img" ] && [ -f "$SRC/boot.img.sha256" ]; then
 	if ( cd "$SRC" && sha256sum -c boot.img.sha256 >/dev/null 2>&1 ); then
 		files="$files boot.img boot.img.sha256"
@@ -142,7 +144,7 @@ D=$DEST/$NAME N=$DEST/$NAME/.new
 kb() { find "$1" -type f 2>/dev/null | while read -r f; do wc -c < "$f"; done | awk '{ s += $1 } END { print int(s / 1024) }'; }
 # room (above): ROOM next (the new copy next to the old one) or make (the
 # old copy's big files go first); false with ROOM_WHY
-BIG="SHA256SUMS kernel.img rootfs.squashfs MANIFEST.txt"
+BIG="SHA256SUMS kernel.img rootfs.squashfs kernel2.img rootfs2.squashfs MANIFEST.txt"
 room() {
 	local have old extra big f
 	ROOM= ROOM_WHY=
@@ -212,7 +214,7 @@ esac
 # over the old ones, SHA256SUMS last: a copy cut short in between has the
 # old SHA256SUMS, which the new files don't match, so it never passes as
 # whole
-old_files="SHA256SUMS kernel.img rootfs.squashfs MANIFEST.txt"
+old_files="SHA256SUMS kernel.img rootfs.squashfs kernel2.img rootfs2.squashfs MANIFEST.txt"
 [ -z "$keep" ] && old_files="$old_files boot.img boot.img.sha256 boot.img.info"
 for f in $old_files; do
 	case " $files " in *" $f "*) ;; *) rm -f "$D/$f" ;; esac

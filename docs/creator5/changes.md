@@ -6,6 +6,10 @@ v1.3.1-rc8 are in `CHANGELOG.md`.
 
 ## Unreleased
 
+- **Reboot, Shutdown and the service buttons work** on the touch screen and in Fluidd. They did nothing and then said that the update agent didn't answer. The same goes for the other printers whose agent runs in its device mode (Neptune 4 Max, Adventurer 5M, Snapmaker U1).
+- **"Switch the printer off and on" stays on the screen** when the boards' update needs it. HelixScreen covered it with "Printer Firmware Disconnected".
+- **The second copy of Flashforge's system** is also made when the printer's two slots held different ones. It failed at every start, seen only in a log.
+
 - **an install from the stick also installs the recovery system.** At the first complete start Kiln OS puts it in place of Flashforge's system, which it saves first. Until now that step ran on the AD5X only, so a new owner would have had no way to update. Tried on one Creator 5 Pro with Flashforge's system put back where a new owner has it, not with a first install from the stick.
 
 - **a dirty nozzle no longer ends the measurement on the bowl.** The page stays, says which tool couldn't be measured, and offers to clean that one and go on, to measure it again as it is, or to keep the old values. The page shows where on the nozzle something sticks out, seen from below. The tools already measured stay measured, and the run always ends with the build plate back on.
