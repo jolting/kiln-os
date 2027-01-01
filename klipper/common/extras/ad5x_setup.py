@@ -586,7 +586,7 @@ class AD5XSetup:
             params = {}
             for key in ('material', 'extruder', 'bed', 'keep_bed', 'tube',
                         'channel', 'heaters', 'estimate', 'force', 'head',
-                        'part', 'size',
+                        'part', 'size', 'tools',
                         'material_1', 'material_2', 'material_3',
                         'material_4'):
                 if web_request.get(key, None) is not None:
