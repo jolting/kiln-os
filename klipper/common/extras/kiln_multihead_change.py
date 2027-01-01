@@ -791,8 +791,13 @@ class MultiheadChange:
                                    % (number, got, want))
 
     def _run(self, steps):
+        doors = self.printer.lookup_object('kiln_doors', None)
         with self.dock_moves():
-            self._run_steps(steps)
+            if doors is None:
+                self._run_steps(steps)
+            else:
+                with doors.must_finish():
+                    self._run_steps(steps)
 
     def _run_plan(self, steps, target):
         """Run a change, and retry_steps' instead of giving up, at most
@@ -817,8 +822,12 @@ class MultiheadChange:
     def _run_steps(self, steps):
         toolhead = self.printer.lookup_object('toolhead')
         gcode_move = self.printer.lookup_object('gcode_move')
+        doors = self.printer.lookup_object('kiln_doors', None)
         for step in steps:
             kind = step[0]
+            if doors is not None:
+                # (a lock's motor has no check of its own)
+                doors.wait_shut()
             if kind == 'phase':
                 self.phase = step[1]
             elif kind == 'move':
