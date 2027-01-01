@@ -1,5 +1,5 @@
-# Creator 5 tool change (docs/creator5/klipper.md, "Tool change"). DRAFT:
-# run on a bench (all four tools, cold, X/Y homed), not yet in a print.
+# Creator 5 tool change (docs/creator5/klipper.md, "Tool change").
+# One Creator 5 Pro prints with it, with all four tools.
 #
 # The Creator 5 has four tools in four docks and one carriage with a small
 # grip motor (docs/creator5/stock-klipper.md "The tool changer"). This
@@ -636,10 +636,13 @@ class Creator5Toolchange(kiln_multihead_change.MultiheadChange):
         target = gcmd.get_float('TARGET', 220.)
         tools = self._pid_tools(gcmd)
         # Each hotend is tuned on the carriage: real tool changes only
-        if not self.enable or self.dry_run:
+        if self.why_off() is not None:
+            raise gcmd.error("%s refused: %s (each hotend is heated only on"
+                             " the carriage)" % (what, self.why_off()))
+        if self.dry_run:
             raise gcmd.error("%s refused: needs [creator5_toolchange]"
-                             " enable: True and dry_run: False (each hotend"
-                             " is heated only on the carriage)" % (what,))
+                             " dry_run: False (each hotend is heated only on"
+                             " the carriage)" % (what,))
         stats = self.printer.lookup_object('print_stats', None)
         if stats is not None and stats.get_status(
                 self.reactor.monotonic()).get('state') in ('printing',

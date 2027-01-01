@@ -94,6 +94,8 @@ DEVICE_FILE = "/etc/kiln/device.json"
 # s an M104 to the tool in use, at the target it has, counts as the preheat
 # for its next turn (slicers preheat up to two minutes ahead)
 PREHEAT_AHEAD = 120.
+# C under a parked tool's print temperature that an M104 is still one
+NEW_TEMP = 20.
 
 
 def device_params(path):
@@ -548,10 +550,13 @@ class KilnTools:
                 self._note_in_use(n, temp)
         # The tool's print temperature, kept for its pick-up: set for the
         # tool in use, by a wait, or a tool's first one. A later M104 to a
-        # parked tool (a slicer's standby temperature, ooze prevention)
-        # heats it now and keeps the print temperature as it was
+        # parked tool is a slicer's standby temperature (ooze prevention): it
+        # heats it now and keeps the print temperature as it was. Unless it
+        # is close to that one or above: a new print temperature, as at the
+        # second layer (some slicers send it once, to every tool)
         if temp > 0. and (n == self.mounted() or wait
                           or not self.tool_temps[n]
+                          or temp >= self.tool_temps[n] - NEW_TEMP
                           or not self.idle_heating):
             self.tool_temps[n] = temp
         self._set_target(gcmd, n, temp)
