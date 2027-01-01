@@ -918,7 +918,11 @@ class Creator5Carriage:
         """Tool n heated and wiped in the hand; False when it was given up.
         Back in its dock while hot, its heater goes off at once"""
         while True:
-            got = self._heat_and_wipe(n)
+            self.setup.hands_in = True      # (kiln_doors: not stopped now)
+            try:
+                got = self._heat_and_wipe(n)
+            finally:
+                self.setup.hands_in = False
             if got != "docked":
                 break
             key = self.setup.ask("T%d is back in its dock" % (n,), [
