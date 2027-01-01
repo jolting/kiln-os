@@ -1,0 +1,508 @@
+From eb26296213ba6dba95ed29d26f5056481bb3714e Mon Sep 17 00:00:00 2001
+From: Hunter Laux <hunterlaux@gmail.com>
+Date: Fri, 1 Jan 2027 01:49:14 -0700
+Subject: [PATCH] guided runs: Stop goes through Klipper's endpoint, not the
+ G-code queue
+
+Stop on a guided run sent SETUP_WIZARD_STEP ACTION=abort as G-code, which
+waits for the macro the run has under way (782 s measured). It now calls
+printer.kiln_setup.control with action abort, as the AD5X's wizard does, and
+so does the Abort of a run's question in the prompt dialog. The G-code line
+is sent only where the endpoint is missing, or behind a start that still
+waits for its turn. Answers stay G-code.
+---
+ include/ui_kiln_run_overlay.h              |  17 +-
+ src/application/gcode_response_routing.cpp |  45 +++--
+ src/ui/calibration/ui_kiln_run_overlay.cpp |  71 +++++++-
+ tests/unit/test_kiln_run_stop.cpp          | 268 +++++++++++++++++++++++++++++
+ 4 files changed, 385 insertions(+), 16 deletions(-)
+
+diff --git a/include/ui_kiln_run_overlay.h b/include/ui_kiln_run_overlay.h
+index 592aa0e..cb079b8 100644
+--- a/include/ui_kiln_run_overlay.h
++++ b/include/ui_kiln_run_overlay.h
+@@ -22,9 +22,12 @@
+ 
+ #include "hv/json.hpp"
+ 
++struct MoonrakerError;
++
+ namespace helix {
++class IMoonrakerAPI;
+ struct PromptData;
+-}
++} // namespace helix
+ 
+ namespace helix::ui {
+ 
+@@ -137,6 +140,18 @@ class KilnRunOverlay : public OverlayBase {
+ 
+ KilnRunOverlay& get_kiln_run_overlay();
+ 
++/// Whether @p gcode is the Abort of a guided run's question.
++[[nodiscard]] bool is_kiln_abort_gcode(const std::string& gcode);
++
++/// Abort the guided run through Klipper's endpoint (printer.kiln_setup.control,
++/// action abort), which is heard while a macro of the run holds the G-code lock.
++/// One callback answers, on the WebSocket thread: @p on_sent, with whether a run
++/// was under way; @p no_endpoint where the printer has none (send the G-code
++/// line); @p on_error for any other failure.
++void send_kiln_abort(IMoonrakerAPI& api, std::function<void(bool)> on_sent,
++                     std::function<void()> no_endpoint,
++                     std::function<void(const MoonrakerError&)> on_error);
++
+ /// Whether @p macro's run measures something the Calibration page dates: not
+ /// cleaning a nozzle or changing a filament.
+ [[nodiscard]] bool kiln_run_measures(const std::string& macro);
+diff --git a/src/application/gcode_response_routing.cpp b/src/application/gcode_response_routing.cpp
+index 83303a8..22ba58b 100644
+--- a/src/application/gcode_response_routing.cpp
++++ b/src/application/gcode_response_routing.cpp
+@@ -32,6 +32,8 @@
+ 
+ #include <spdlog/spdlog.h>
+ 
++#include <algorithm>
++
+ namespace helix {
+ 
+ GcodeResponseRouting::GcodeResponseRouting() = default;
+@@ -47,25 +49,40 @@ void GcodeResponseRouting::attach(IMoonrakerClient* client, IMoonrakerAPI* api)
+     if (api) {
+         m_action_prompt_modal->set_gcode_callback([api](const std::string& gcode) {
+             spdlog::info("[ActionPrompt] Sending gcode: {}", gcode);
++            // The reply arrives on the WebSocket thread; the toast is main-thread only.
++            const auto report = [](const MoonrakerError& err) {
++                ui::run_on_main("ActionPrompt::gcode_failure", [err]() {
++                    ui::report_action_prompt_gcode_failure(err.localized_message());
++                });
++            };
+             // Action-prompt buttons run firmware macros (IFS load/unload, color
+             // changes, tool changes) that routinely exceed the 60s default
+             // request timeout: heat + cut + multi-stage feed/retract/purge can
+             // take minutes. The macro timeout keeps a slow-but-progressing
+             // operation from being reported as failed or stalled.
+-            api->execute_gcode(
+-                gcode, []() { spdlog::debug("[ActionPrompt] Gcode executed successfully"); },
+-                [gcode](const MoonrakerError& err) {
+-                    spdlog::error("[ActionPrompt] Gcode execution failed: {}", err.message);
+-                    // The modal already closed on the button press, and this
+-                    // error_cb marks the call caller-handled so the `!!`
+-                    // GcodeError toast is suppressed for the same failure.
+-                    // Without this the user sees nothing at all.
+-                    // The reply arrives on the WebSocket thread; the toast is main-thread only.
+-                    ui::run_on_main("ActionPrompt::gcode_failure", [err]() {
+-                        ui::report_action_prompt_gcode_failure(err.localized_message());
+-                    });
+-                },
+-                IMoonrakerAPI::kMacroTimeoutMs);
++            const auto send = [api, gcode, report]() {
++                api->execute_gcode(
++                    gcode, []() { spdlog::debug("[ActionPrompt] Gcode executed successfully"); },
++                    [gcode, report](const MoonrakerError& err) {
++                        spdlog::error("[ActionPrompt] Gcode execution failed: {}", err.message);
++                        // The modal already closed on the button press, and this
++                        // error_cb marks the call caller-handled so the `!!`
++                        // GcodeError toast is suppressed for the same failure.
++                        // Without this the user sees nothing at all.
++                        report(err);
++                    },
++                    IMoonrakerAPI::kMacroTimeoutMs);
++            };
++            // The Abort of a Kiln guided run must not wait for the run's macro
++            const auto& objects = get_printer_state().get_discovery().printer_objects();
++            if (ui::is_kiln_abort_gcode(gcode) &&
++                std::find(objects.begin(), objects.end(), "kiln_setup") != objects.end()) {
++                ui::send_kiln_abort(
++                    *api, [](bool) {},
++                    [send]() { ui::run_on_main("ActionPrompt::abort_by_gcode", send); }, report);
++                return;
++            }
++            send();
+         });
+     }
+ 
+diff --git a/src/ui/calibration/ui_kiln_run_overlay.cpp b/src/ui/calibration/ui_kiln_run_overlay.cpp
+index 55ed5e8..4502506 100644
+--- a/src/ui/calibration/ui_kiln_run_overlay.cpp
++++ b/src/ui/calibration/ui_kiln_run_overlay.cpp
+@@ -8,6 +8,7 @@
+ #include "action_prompt_manager.h"
+ #include "app_globals.h"
+ #include "calibration_history_store.h"
++#include "core/error_reporting.h"
+ #include "core/static_panel_registry.h"
+ #include "core/temperature_units.h"
+ #include "core/static_subject_registry.h"
+@@ -32,6 +33,10 @@ constexpr const char* kTag = "[KilnRun]";
+ /// Every answer and Abort of a Kiln guided run is this command.
+ constexpr const char* kStepCommand = "SETUP_WIZARD_STEP";
+ constexpr const char* kStopGcode = "SETUP_WIZARD_STEP ACTION=abort";
++/// Klipper's endpoint for the same, which answers while a macro of the run
++/// holds the G-code lock (the G-code line waits for that macro to end).
++constexpr const char* kControlMethod = "printer.kiln_setup.control";
++constexpr uint32_t kControlTimeoutMs = 30u * 1000u;
+ /// Asks the open question again.
+ constexpr const char* kShowGcode = "SETUP_WIZARD_STEP ACTION=show";
+ constexpr uint32_t kPollMs = 1000;
+@@ -107,6 +112,39 @@ bool kiln_run_measures(const std::string& macro) {
+     return macro.rfind("KILN_NOZZLE_CLEAN", 0) != 0 && macro.rfind("KILN_CHANGE_FILAMENT", 0) != 0;
+ }
+ 
++bool is_kiln_abort_gcode(const std::string& gcode) {
++    return gcode == kStopGcode;
++}
++
++void send_kiln_abort(IMoonrakerAPI& api, std::function<void(bool)> on_sent,
++                     std::function<void()> no_endpoint,
++                     std::function<void(const MoonrakerError&)> on_error) {
++    spdlog::info("{} {} abort", kTag, kControlMethod);
++    api.get_client().send_jsonrpc(
++        kControlMethod, nlohmann::json{{"action", "abort"}},
++        [on_sent = std::move(on_sent)](const nlohmann::json& response) {
++            std::string state;
++            if (const auto result = response.find("result");
++                result != response.end() && result->is_object()) {
++                state = string_at(*result, "state");
++            }
++            on_sent(state == "running" || state == "waiting_user");
++        },
++        [no_endpoint = std::move(no_endpoint),
++         on_error = std::move(on_error)](const MoonrakerError& err) {
++            // As the AD5X wizard: a Moonraker or a Kiln without the endpoint
++            if (err.code == -32601 || err.code == 404) {
++                spdlog::warn("{} {} not available ({}), using G-code", kTag, kControlMethod,
++                             err.message);
++                no_endpoint();
++                return;
++            }
++            spdlog::warn("{} {} abort: {}", kTag, kControlMethod, err.message);
++            on_error(err);
++        },
++        kControlTimeoutMs, /*silent=*/true);
++}
++
+ KilnRunOverlay& get_kiln_run_overlay() {
+     return helix::lazy_global<KilnRunOverlay>("KilnRunOverlay");
+ }
+@@ -401,6 +439,10 @@ void KilnRunOverlay::press(int button) {
+     if (gcode.empty()) {
+         return;
+     }
++    if (is_kiln_abort_gcode(gcode)) {
++        stop();
++        return;
++    }
+     set_text(heading_, lv_tr("One moment"));
+     if (macro_ == kRippleMacro && gcode.find("ANSWER=save") != std::string::npos) {
+         // It restarts Klipper as asked: no alarm about it
+@@ -417,7 +459,34 @@ void KilnRunOverlay::stop() {
+     }
+     set_text(heading_, lv_tr("Stopping"));
+     leave_question();
+-    send(kStopGcode);
++    auto* api = get_moonraker_api();
++    if (!api) {
++        end(lv_tr("Stopped"), lv_tr("Printer not connected"));
++        return;
++    }
++    auto tok = lifetime_.token();
++    send_kiln_abort(
++        *api,
++        [this, tok](bool was_running) {
++            if (was_running) {
++                return; // the next readings say how it ended
++            }
++            tok.defer("KilnRunOverlay::stop_before_start", [this]() {
++                // The start itself still waits for the G-code lock: the line
++                // behind it stops the run as it begins
++                if (running_ && !seen_running_) {
++                    send(kStopGcode);
++                }
++            });
++        },
++        [this, tok]() {
++            tok.defer("KilnRunOverlay::stop_by_gcode", [this]() { send(kStopGcode); });
++        },
++        [tok](const MoonrakerError& err) {
++            const std::string text = MoonrakerError::strip_kiln_reason(err.localized_message());
++            tok.defer("KilnRunOverlay::stop_failed",
++                      [text]() { NOTIFY_WARNING("{}", kiln_run_text(text)); });
++        });
+ }
+ 
+ void KilnRunOverlay::end(const std::string& title, const std::string& text) {
+diff --git a/tests/unit/test_kiln_run_stop.cpp b/tests/unit/test_kiln_run_stop.cpp
+new file mode 100644
+index 0000000..612bfc3
+--- /dev/null
++++ b/tests/unit/test_kiln_run_stop.cpp
+@@ -0,0 +1,268 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//
++// Stop on a Kiln guided run goes through Klipper's endpoint, which is heard
++// while a macro of the run holds the G-code lock; the G-code line is only for a
++// printer without it. Answers stay G-code.
++
++#include "ui_kiln_run_overlay.h"
++
++#include "ui_nav_manager.h"
++
++#include "../lvgl_ui_test_fixture.h"
++#include "../test_helpers/mock_client_subclass.h"
++#include "action_prompt_manager.h"
++#include "app_globals.h"
++#include "core/update_queue.h"
++#include "gcode_response_routing.h"
++#include "lib/lvgl/src/misc/lv_timer_private.h"
++#include "moonraker_api_mock.h"
++#include "printer_discovery.h"
++#include "printer_state.h"
++
++#include <algorithm>
++#include <array>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "../catch_amalgamated.hpp"
++#include "hv/json.hpp"
++
++using json = nlohmann::json;
++using namespace helix;
++
++namespace {
++
++constexpr const char* kControl = "printer.kiln_setup.control";
++constexpr const char* kAbortLine = "SETUP_WIZARD_STEP ACTION=abort";
++
++/// A Kiln Klipper: its G-code lock is held, so a script gets no reply.
++class KilnClient : public testing::MockClientSubclass {
++  public:
++    KilnClient() : MockClientSubclass(PrinterType::VORON_24) {}
++
++    RequestId send_jsonrpc(const std::string& method, const json& params,
++                           SharedCallback<void(const json&)> success_cb,
++                           SharedCallback<void(const MoonrakerError&)> error_cb,
++                           uint32_t timeout_ms = 0, bool silent = false,
++                           std::optional<rpc_error_policy::CallerIntent> intent =
++                               std::nullopt) override {
++        if (method == "printer.gcode.script") {
++            scripts.push_back(params.value("script", ""));
++            return 1;
++        }
++        if (method == kControl) {
++            controls.push_back(params);
++            if (control_error.code != 0) {
++                error_cb(control_error);
++            } else {
++                success_cb(json{{"result", {{"state", control_state}, {"step", "zoffset"}}}});
++            }
++            return 1;
++        }
++        if (method == "printer.objects.query" && params["objects"].contains("kiln_setup")) {
++            success_cb(json{{"result",
++                             {{"status",
++                               {{"kiln_setup", {{"state", setup_state}, {"message", "busy"}}}}}}}});
++            return 1;
++        }
++        return MoonrakerClientMock::send_jsonrpc(method, params, std::move(success_cb),
++                                                 std::move(error_cb), timeout_ms, silent, intent);
++    }
++
++    [[nodiscard]] int sent(const std::string& line) const {
++        return static_cast<int>(std::count(scripts.begin(), scripts.end(), line));
++    }
++
++    std::vector<std::string> scripts;
++    std::vector<json> controls;
++    std::string control_state = "running";
++    std::string setup_state = "running";
++    MoonrakerError control_error;
++};
++
++class RunFixture : public LVGLUITestFixture {
++  public:
++    RunFixture() : previous_api_(get_moonraker_api()) {
++        for (auto& p : panels_) {
++            p = lv_obj_create(lv_screen_active());
++        }
++        NavigationManager::instance().set_panels(panels_.data());
++        state_.init_subjects(false);
++        set_moonraker_api(&api_);
++        ui::init_kiln_run_handlers();
++        run().start("KILN_NOZZLE_BOWL", "Nozzle heights");
++        drain();
++        REQUIRE(client_.sent("KILN_NOZZLE_BOWL") == 1);
++    }
++    ~RunFixture() override {
++        // Ends the run, so the next case starts its own
++        client_.setup_state = "aborted";
++        for (int i = 0; i < 6 && lv_subject_get_int(subject("kiln_run_ended")) == 0; ++i) {
++            tick();
++        }
++        CHECK(lv_subject_get_int(subject("kiln_run_ended")) == 1);
++        run().done();
++        drain();
++        process_lvgl(600);
++        set_moonraker_api(previous_api_);
++    }
++    static ui::KilnRunOverlay& run() {
++        return ui::get_kiln_run_overlay();
++    }
++    static void drain() {
++        ui::UpdateQueue::instance().drain_until_empty();
++    }
++    /// One reading of the printer: the page's poll timer, which the test pump
++    /// does not run (it fires one-shots only).
++    static void tick() {
++        for (lv_timer_t* t = lv_timer_get_next(nullptr); t; t = lv_timer_get_next(t)) {
++            if (lv_timer_get_user_data(t) == &run() && t->timer_cb) {
++                t->timer_cb(t);
++                break;
++            }
++        }
++        drain();
++    }
++    static lv_subject_t* subject(const char* name) {
++        return lv_xml_get_subject(nullptr, name);
++    }
++    static void ask(const std::string& gcode) {
++        PromptData prompt;
++        prompt.title = "Is the plate off?";
++        prompt.buttons.push_back({"Continue", gcode, "primary", "", false, -1});
++        REQUIRE(run().take_prompt(prompt));
++    }
++
++  protected:
++    testing::ShutdownFirst<KilnClient> client_;
++    PrinterState state_;
++    MoonrakerAPIMock api_{client_, state_};
++    IMoonrakerAPI* previous_api_;
++    std::array<lv_obj_t*, kUiPanelCount> panels_{};
++};
++
++} // namespace
++
++TEST_CASE_METHOD(RunFixture, "Stop on a guided run does not wait for the G-code lock",
++                 "[kiln_run][kiln_stop]") {
++    tick();
++    run().stop();
++    drain();
++    REQUIRE(client_.controls.size() == 1);
++    CHECK(client_.controls[0] == json{{"action", "abort"}});
++    CHECK(client_.sent(kAbortLine) == 0);
++}
++
++TEST_CASE_METHOD(RunFixture, "Stop falls back to the G-code line without the endpoint",
++                 "[kiln_run][kiln_stop]") {
++    tick();
++    client_.control_error.type = MoonrakerErrorType::JSON_RPC_ERROR;
++    client_.control_error.message = "Method not found";
++    client_.control_error.code = GENERATE(-32601, 404);
++    run().stop();
++    drain();
++    CHECK(client_.controls.size() == 1);
++    CHECK(client_.sent(kAbortLine) == 1);
++}
++
++TEST_CASE_METHOD(RunFixture, "another error of the endpoint sends no G-code",
++                 "[kiln_run][kiln_stop]") {
++    tick();
++    client_.control_error.type = MoonrakerErrorType::JSON_RPC_ERROR;
++    client_.control_error.message = "[internal_error] kiln_setup: no";
++    client_.control_error.code = 400;
++    run().stop();
++    drain();
++    CHECK(client_.controls.size() == 1);
++    CHECK(client_.sent(kAbortLine) == 0);
++}
++
++TEST_CASE_METHOD(RunFixture, "Stop before the run has started also stops it behind its start",
++                 "[kiln_run][kiln_stop]") {
++    client_.control_state = "idle";
++    run().stop();
++    drain();
++    CHECK(client_.controls.size() == 1);
++    REQUIRE(client_.sent(kAbortLine) == 1);
++    CHECK(client_.scripts.back() == kAbortLine);
++}
++
++TEST_CASE_METHOD(RunFixture, "an answer stays G-code, an abort among them does not",
++                 "[kiln_run][kiln_stop]") {
++    tick();
++    ask("SETUP_WIZARD_STEP ACTION=answer ANSWER=ok");
++    run().press(0);
++    drain();
++    CHECK(client_.controls.empty());
++    CHECK(client_.sent("SETUP_WIZARD_STEP ACTION=answer ANSWER=ok") == 1);
++
++    ask(kAbortLine);
++    run().press(0);
++    drain();
++    CHECK(client_.controls.size() == 1);
++    CHECK(client_.sent(kAbortLine) == 0);
++}
++
++namespace {
++
++/// The button of the prompt on screen whose label reads @p text.
++lv_obj_t* button_labeled(lv_obj_t* parent, const std::string& text) {
++    for (uint32_t i = 0; i < lv_obj_get_child_count(parent); ++i) {
++        lv_obj_t* child = lv_obj_get_child(parent, static_cast<int32_t>(i));
++        if (lv_obj_check_type(child, &lv_label_class) && text == lv_label_get_text(child)) {
++            lv_obj_t* button = child;
++            while (button && !lv_obj_has_flag(button, LV_OBJ_FLAG_CLICKABLE)) {
++                button = lv_obj_get_parent(button);
++            }
++            return button;
++        }
++        if (lv_obj_t* found = button_labeled(child, text)) {
++            return found;
++        }
++    }
++    return nullptr;
++}
++
++} // namespace
++
++TEST_CASE_METHOD(LVGLUITestFixture, "Abort in a guided run's dialog takes the same way",
++                 "[kiln_run][kiln_stop]") {
++    // A run started elsewhere (Fluidd) asks in a dialog, not on the page
++    const bool has_setup = GENERATE(true, false);
++    testing::ShutdownFirst<KilnClient> client;
++    PrinterState state;
++    state.init_subjects(false);
++    MoonrakerAPIMock api(client, state);
++    PrinterDiscovery hw;
++    hw.parse_objects(has_setup ? json{"kiln_setup", "extruder"} : json{"ad5x_setup", "extruder"});
++    get_printer_state().set_hardware(hw);
++
++    GcodeResponseRouting routing;
++    routing.attach(&client, &api);
++    auto* prompts = routing.action_prompt_manager();
++    REQUIRE(prompts != nullptr);
++    for (const char* line : {"// action:prompt_begin Kiln setup",
++                             "// action:prompt_button Go on|SETUP_WIZARD_STEP ACTION=accept|primary",
++                             "// action:prompt_footer_button Abort|SETUP_WIZARD_STEP ACTION=abort",
++                             "// action:prompt_show"}) {
++        prompts->process_line(line);
++    }
++    ui::UpdateQueue::instance().drain_until_empty();
++    process_lvgl(20);
++    lv_obj_t* button = button_labeled(lv_screen_active(), "Abort");
++    if (!button) {
++        button = button_labeled(lv_layer_top(), "Abort");
++    }
++    REQUIRE(button != nullptr);
++    lv_obj_send_event(button, LV_EVENT_CLICKED, nullptr);
++    ui::UpdateQueue::instance().drain_until_empty();
++    CHECK(client.controls.size() == (has_setup ? 1 : 0));
++    CHECK(client.sent(kAbortLine) == (has_setup ? 0 : 1));
++
++    routing.detach_handlers(&client);
++    routing.release_routers();
++    ActionPromptManager::set_instance(nullptr);
++    get_printer_state().set_hardware(PrinterDiscovery{});
++    process_lvgl(20);
++}
