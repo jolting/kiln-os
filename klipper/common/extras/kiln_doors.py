@@ -23,11 +23,14 @@
 #   pause  that, and a print pauses. While it is open nothing moves X, Y or Z:
 #          a guided run or a print start waits until it is shut, RESUME and
 #          moves by hand are refused. Filament can still be moved
+#   hold   as pause, but the head stays where the print stopped (Klipper's own
+#          pause, without the printer's park). The hot nozzle rests on the
+#          part: it can leave a mark
 #   stop   as pause, but opening it while something is hot or moves shuts the
 #          printer down (as M112: motors and heaters off, the print is lost)
 #
 # Only the opening acts. A door that was open before is only in the way of
-# motion (pause, stop), so nobody is paused or stopped by a lid that is off
+# motion (pause, hold, stop), so nobody is paused or stopped by a lid that is off
 # on purpose. And while a guided run asks its owner to do something by hand
 # (clean a nozzle, lift the plate) opening never stops the printer: the run
 # goes on once the door is shut again.
@@ -41,7 +44,8 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import logging
 
-ACTIONS = ("none", "beep", "pause", "stop")
+ACTIONS = ("none", "beep", "pause", "hold", "stop")
+MOTION = ("pause", "hold", "stop")      # must be shut for anything to move
 POLL = .05              # s
 SETTLE = 3.             # s after ready: the boards report their switches
 GATED = ("SDCARD_PRINT_FILE", "RESUME", "G28")
@@ -108,7 +112,7 @@ class KilnDoors:
             if cmd == 'G28':
                 self._hold()
             else:
-                raise gcmd.error("%s: %s first (Settings, Doors)" % (
+                raise gcmd.error("%s: %s first (Settings, Safety & Alerts)" % (
                     "RESUME" if cmd == 'RESUME' else "Print not started",
                     self._close(self.blocking()).lower()))
         base(gcmd)
@@ -140,10 +144,10 @@ class KilnDoors:
                 and self._active(eventtime)):
             self.printer.invoke_shutdown(
                 "%s opened: the printer was stopped, as set for it (Settings,"
-                " Doors). FIRMWARE_RESTART once it is shut" % (label,))
+                " Safety & Alerts). FIRMWARE_RESTART once it is shut" % (label,))
             return
-        if action in ('pause', 'stop') and self._print_state() == 'printing':
-            self._pause(label)
+        if action in MOTION and self._print_state() == 'printing':
+            self._pause(park=action != 'hold')
         self.reactor.register_callback(lambda e: self._notify(label))
 
     def _notify(self, label):
@@ -158,7 +162,13 @@ class KilnDoors:
         except self.printer.command_error:
             logging.exception("kiln_doors: %s", script)
 
-    def _pause(self, label):
+    def _hold_print(self):
+        # Klipper's pause itself: PAUSE may be a macro that parks
+        pr = self.printer.lookup_object('pause_resume')
+        with self.gcode.get_mutex():
+            pr.cmd_PAUSE(self.gcode.create_gcode_command("PAUSE", "PAUSE", {}))
+
+    def _pause(self, park):
         if self.pausing:
             return
         self.pausing = True
@@ -170,7 +180,10 @@ class KilnDoors:
                 # that runs, whose moves wait for the door (_check_move)
                 self.printer.lookup_object('pause_resume').send_pause_command()
                 self.grace = self.reactor.monotonic() + GRACE
-                self._run("PAUSE")
+                if park:
+                    self._run("PAUSE")
+                else:
+                    self._hold_print()
             finally:
                 self.pausing = False
         self.reactor.register_callback(pause)
@@ -203,7 +216,7 @@ class KilnDoors:
         if not self.known:
             return []
         return [self.labels[n] for n in self.labels if self.open[n]
-                and self.actions[n] in ('pause', 'stop')]
+                and self.actions[n] in MOTION]
 
     @staticmethod
     def _close(names):
@@ -229,7 +242,7 @@ class KilnDoors:
         if not guided and self._print_state() != 'printing':
             raise self.printer.command_error(
                 "%s first: nothing moves while it is open (Settings,"
-                " Doors)" % (self._close(self.blocking()),))
+                " Safety & Alerts)" % (self._close(self.blocking()),))
         names = self.blocking()
         self.waiting = self._close(names)
         self.gcode.respond_raw("// action:notify %s to go on"
@@ -250,7 +263,7 @@ class KilnDoors:
             self.waiting = ''
 
     cmd_KILN_DOORS_help = ("What opening a door does: DOOR= ACTION=none|beep|"
-                           "pause|stop")
+                           "pause|hold|stop")
 
     def cmd_KILN_DOORS(self, gcmd):
         door, action = gcmd.get('DOOR', None), gcmd.get('ACTION', None)
