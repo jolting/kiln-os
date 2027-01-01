@@ -1,0 +1,572 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hunter Laux <hunterlaux@gmail.com>
+Date: Thu, 31 Dec 2026 23:33:04 -0700
+Subject: [PATCH] settings: what opening a door or the lid does (Kiln OS)
+
+Kiln OS's [kiln_doors] (any printer with switches on its enclosure) keeps
+an action per door: none, beep, pause, hold (pause in place) or stop.
+KILN_DOORS DOOR=<button> ACTION=<action> changes and saves it.
+
+Settings > Safety & Alerts gets a dropdown per door, up to three, with the
+name from the printer's config, only on a printer with the object. Stop
+asks first: a print is lost, and it isn't for cleaning nozzles,
+calibrating or changing filament with the door open.
+
+English and Russian strings.
+
+Upstream-Status: Inappropriate [Kiln-specific]
+---
+ include/ui_settings_kiln_doors.h        |  84 ++++++++++
+ src/application/web_setup_settings.cpp  |   3 +
+ src/ui/settings/ui_settings_safety.cpp  |  10 ++
+ src/ui/ui_settings_kiln_doors.cpp       | 200 ++++++++++++++++++++++++
+ tests/unit/test_settings_advanced.cpp   |   2 +-
+ tests/unit/test_settings_kiln_doors.cpp |  88 +++++++++++
+ translations/en.yml                     |  10 ++
+ translations/ru.yml                     |  10 ++
+ ui_xml/settings_safety_overlay.xml      |  27 ++++
+ 9 files changed, 433 insertions(+), 1 deletion(-)
+ create mode 100644 include/ui_settings_kiln_doors.h
+ create mode 100644 src/ui/ui_settings_kiln_doors.cpp
+ create mode 100644 tests/unit/test_settings_kiln_doors.cpp
+
+diff --git a/include/ui_settings_kiln_doors.h b/include/ui_settings_kiln_doors.h
+new file mode 100644
+index 0000000..4710f72
+--- /dev/null
++++ b/include/ui_settings_kiln_doors.h
+@@ -0,0 +1,84 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++/**
++ * @file ui_settings_kiln_doors.h
++ * @brief Kiln OS: what opening a door or the lid does, on Settings > Safety & Alerts
++ *
++ * Klipper's `kiln_doors` object (klipper/common/extras/kiln_doors.py), on any
++ * printer with switches on its enclosure: `doors`, per [gcode_button] its
++ * `label`, `open` and `action` (none, beep, pause, hold, stop). KILN_DOORS
++ * DOOR=<button> ACTION=<action> changes one and saves it.
++ *
++ * One dropdown per door, kMaxDoors at most, named from the label. Choosing
++ * stop asks first: it says what is lost and when not to use it.
++ *
++ * @threading Main thread only; Moonraker callbacks hop over via lifetime tokens
++ */
++
++#pragma once
++
++#include "async_lifetime_guard.h"
++#include "core/subject.h"
++#include "hv/json.hpp"
++#include "lvgl/lvgl.h"
++#include "subject_managed_panel.h"
++
++#include <array>
++#include <string>
++#include <vector>
++
++namespace helix::kiln_doors {
++
++inline constexpr const char* kObject = "kiln_doors";
++/// The rows in settings_safety_overlay.xml
++inline constexpr int kMaxDoors = 3;
++
++/// The choices, in the dropdown's order.
++enum class Action { None = 0, Beep = 1, Pause = 2, Hold = 3, Stop = 4 };
++
++struct Door {
++    std::string name;  ///< the [gcode_button]
++    std::string label; ///< English, as in the printer's config
++    bool open = false;
++    Action action = Action::Beep;
++};
++
++/// The doors in a printer.objects.query result's "status", in the printer's
++/// order (by name); empty without the object.
++std::vector<Door> parse(const nlohmann::json& status);
++
++/// "KILN_DOORS DOOR=door_front ACTION=pause"; empty for an index that is no choice.
++std::string command(const std::string& door, int index);
++
++/// Choosing @p index from @p before asks first: only stop, and only when new.
++bool asks_first(Action before, int index);
++
++class DoorsModel {
++  public:
++    void init_subjects();
++    /// The page opened: the rows named, Klipper asked
++    void activate(lv_obj_t* page);
++    /// Row @p row's dropdown moved to @p index
++    void choose(int row, int index);
++    /// What Klipper has (a query's answer)
++    void apply(std::vector<Door> doors);
++
++  private:
++    void query();
++    void send(const std::string& gcode);
++    void show();
++
++    SubjectManager subjects_;
++    std::array<helix::Subject, kMaxDoors> shown_{};
++    std::array<helix::Subject, kMaxDoors> selected_{};
++    bool subjects_initialized_ = false;
++    std::vector<Door> doors_;
++    lv_obj_t* page_ = nullptr; ///< the open page; see page_deleted()
++    AsyncLifetimeGuard lifetime_;
++
++    static void page_deleted(lv_event_t* e);
++};
++
++DoorsModel& model();
++
++} // namespace helix::kiln_doors
+diff --git a/src/application/web_setup_settings.cpp b/src/application/web_setup_settings.cpp
+index cf1ebec..8dbd1ee 100644
+--- a/src/application/web_setup_settings.cpp
++++ b/src/application/web_setup_settings.cpp
+@@ -401,6 +401,9 @@ const std::vector<ExcludedRow> kExcluded = {
+     {"row_ad5x_log_mode", kKilnScreen},
+     {"row_kiln_extended_memory", kKilnScreen},
+     {"row_kiln_extended_memory_bootloader", kKilnScreen},
++    {"row_kiln_door_1", kKilnScreen},
++    {"row_kiln_door_2", kKilnScreen},
++    {"row_kiln_door_3", kKilnScreen},
+     {"row_kiln_webui", kKilnScreen},
+     {"row_kiln_webui_plugin", kKilnScreen},
+     {"row_kiln_host", kKilnScreen},
+diff --git a/src/ui/settings/ui_settings_safety.cpp b/src/ui/settings/ui_settings_safety.cpp
+index 378607e..98c76fa 100644
+--- a/src/ui/settings/ui_settings_safety.cpp
++++ b/src/ui/settings/ui_settings_safety.cpp
+@@ -6,6 +6,7 @@
+ #include "ui_callback_helpers.h"
+ #include "ui_emergency_stop.h"
+ #include "ui_settings_ad5x_nozzle_guard.h"
++#include "ui_settings_kiln_doors.h"
+ 
+ #include "audio_settings_manager.h"
+ #include "detection_manager.h"
+@@ -26,6 +27,7 @@ using helix::ui::event_selected;
+ void SafetySettingsOverlay::init_subjects() {
+     // Kiln OS: the nozzle-hit guard rows bind these; the model may not be attached yet
+     helix::ad5x_nozzle_guard::model().init_subjects();
++    helix::kiln_doors::model().init_subjects();
+ }
+ 
+ void SafetySettingsOverlay::on_activate() {
+@@ -38,6 +40,7 @@ void SafetySettingsOverlay::on_activate() {
+         }
+     }
+     helix::ad5x_nozzle_guard::model().query();
++    helix::kiln_doors::model().activate(overlay_root_);
+ }
+ 
+ void SafetySettingsOverlay::register_callbacks() {
+@@ -94,6 +97,13 @@ void SafetySettingsOverlay::register_callbacks() {
+          [](lv_event_t* e) {
+              SettingsManager::instance().set_detection_pause_on_detect(event_checked(e));
+          }},
++        // Kiln OS: what opening a door or the lid does (KILN_DOORS)
++        {"on_kiln_door_1_changed",
++         [](lv_event_t* e) { helix::kiln_doors::model().choose(0, event_selected(e)); }},
++        {"on_kiln_door_2_changed",
++         [](lv_event_t* e) { helix::kiln_doors::model().choose(1, event_selected(e)); }},
++        {"on_kiln_door_3_changed",
++         [](lv_event_t* e) { helix::kiln_doors::model().choose(2, event_selected(e)); }},
+         // Kiln OS: the nozzle-hit guard (NOZZLE_GUARD, or ENABLE_PLUGIN when the plugin is off)
+         {"on_ad5x_nozzle_guard_changed",
+          [](lv_event_t* e) { helix::ad5x_nozzle_guard::model().handle_switch(event_checked(e)); }},
+diff --git a/src/ui/ui_settings_kiln_doors.cpp b/src/ui/ui_settings_kiln_doors.cpp
+new file mode 100644
+index 0000000..fcc6a10
+--- /dev/null
++++ b/src/ui/ui_settings_kiln_doors.cpp
+@@ -0,0 +1,200 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#include "ui_settings_kiln_doors.h"
++
++#include "ui_error_reporting.h"
++#include "ui_modal.h"
++
++#include "app_globals.h"
++#include "core/static_panel_registry.h"
++#include "i_moonraker_api.h"
++#include "i_moonraker_client.h"
++#include "json_utils.h"
++#include "lvgl/src/others/translation/lv_translation.h"
++
++#include <spdlog/fmt/fmt.h>
++#include <spdlog/spdlog.h>
++
++#include <algorithm>
++#include <iterator>
++
++namespace helix::kiln_doors {
++
++namespace {
++constexpr const char* kActions[] = {"none", "beep", "pause", "hold", "stop"};
++constexpr const char* kShown[kMaxDoors] = {"kiln_door_1_shown", "kiln_door_2_shown",
++                                           "kiln_door_3_shown"};
++constexpr const char* kSelected[kMaxDoors] = {"kiln_door_1_action", "kiln_door_2_action",
++                                              "kiln_door_3_action"};
++constexpr const char* kRows[kMaxDoors] = {"row_kiln_door_1", "row_kiln_door_2",
++                                          "row_kiln_door_3"};
++} // namespace
++
++std::vector<Door> parse(const nlohmann::json& status) {
++    std::vector<Door> out;
++    const auto* obj = json_util::find_member(status, kObject);
++    const auto* doors = obj ? json_util::find_member(*obj, "doors") : nullptr;
++    if (!doors || !doors->is_object()) {
++        return out;
++    }
++    for (auto it = doors->begin(); it != doors->end(); ++it) {
++        if (!it.value().is_object()) {
++            continue;
++        }
++        Door d;
++        d.name = it.key();
++        d.label = json_util::safe_string(it.value(), "label");
++        if (d.label.empty()) {
++            d.label = d.name;
++        }
++        d.open = json_util::safe_bool(it.value(), "open");
++        const std::string action = json_util::safe_string(it.value(), "action");
++        for (int i = 0; i < static_cast<int>(std::size(kActions)); ++i) {
++            if (action == kActions[i]) {
++                d.action = static_cast<Action>(i);
++            }
++        }
++        out.push_back(d);
++    }
++    return out;
++}
++
++std::string command(const std::string& door, int index) {
++    if (index < 0 || index >= static_cast<int>(std::size(kActions))) {
++        return {};
++    }
++    return fmt::format("KILN_DOORS DOOR={} ACTION={}", door, kActions[index]);
++}
++
++bool asks_first(Action before, int index) {
++    return index == static_cast<int>(Action::Stop) && before != Action::Stop;
++}
++
++void DoorsModel::init_subjects() {
++    if (subjects_initialized_) {
++        return;
++    }
++    for (int i = 0; i < kMaxDoors; ++i) {
++        UI_MANAGED_SUBJECT_INT(shown_[i], 0, kShown[i], subjects_);
++        UI_MANAGED_SUBJECT_INT(selected_[i], static_cast<int>(Action::Beep), kSelected[i],
++                               subjects_);
++    }
++    subjects_initialized_ = true;
++}
++
++void DoorsModel::page_deleted(lv_event_t* e) {
++    auto* self = static_cast<DoorsModel*>(lv_event_get_user_data(e));
++    if (self->page_ == lv_event_get_target_obj(e)) {
++        self->page_ = nullptr;
++    }
++}
++
++void DoorsModel::activate(lv_obj_t* page) {
++    if (page && page != page_) {
++        page_ = page;
++        lv_obj_add_event_cb(page, page_deleted, LV_EVENT_DELETE, this);
++    }
++    show();
++    query();
++}
++
++void DoorsModel::apply(std::vector<Door> doors) {
++    doors_ = std::move(doors);
++    if (doors_.size() > static_cast<size_t>(kMaxDoors)) {
++        spdlog::warn("[Kiln doors] {} doors, {} shown", doors_.size(), kMaxDoors);
++        doors_.resize(kMaxDoors);
++    }
++    show();
++}
++
++void DoorsModel::show() {
++    if (!subjects_initialized_) {
++        return;
++    }
++    for (int i = 0; i < kMaxDoors; ++i) {
++        const bool there = i < static_cast<int>(doors_.size());
++        lv_subject_set_int(&shown_[i], there ? 1 : 0);
++        if (!there) {
++            continue;
++        }
++        lv_subject_set_int(&selected_[i], static_cast<int>(doors_[i].action));
++        // (also after Cancel, when the value is the same but the row isn't)
++        lv_subject_notify(&selected_[i]);
++        lv_obj_t* row = page_ ? lv_obj_find_by_name(page_, kRows[i]) : nullptr;
++        lv_obj_t* label = row ? lv_obj_find_by_name(row, "label") : nullptr;
++        if (label) {
++            lv_label_set_text(label, lv_tr(doors_[i].label.c_str()));
++        }
++    }
++}
++
++void DoorsModel::query() {
++    IMoonrakerClient* client = get_moonraker_client();
++    if (!client) {
++        return;
++    }
++    const auto token = lifetime_.token();
++    client->send_jsonrpc(
++        "printer.objects.query",
++        nlohmann::json{{"objects", {{kObject, nullptr}}}},
++        [this, token](const nlohmann::json& response) {
++            const auto* result = json_util::find_member(response, "result");
++            const auto* status = result ? json_util::find_member(*result, "status") : nullptr;
++            auto doors = status ? parse(*status) : std::vector<Door>{};
++            token.defer("DoorsModel::query",
++                        [this, doors = std::move(doors)]() { apply(doors); });
++        },
++        [](const MoonrakerError& err) {
++            spdlog::debug("[Kiln doors] query failed: {}", err.message);
++        },
++        0, /*silent=*/true);
++}
++
++void DoorsModel::send(const std::string& gcode) {
++    IMoonrakerAPI* api = get_moonraker_api();
++    if (!api || gcode.empty()) {
++        show();
++        return;
++    }
++    spdlog::info("[Kiln doors] {}", gcode);
++    const auto token = lifetime_.token();
++    api->execute_gcode(
++        gcode,
++        [this, token]() { token.defer("DoorsModel::sent", [this]() { query(); }); },
++        [this, token](const MoonrakerError& err) {
++            const std::string message = err.message;
++            token.defer("DoorsModel::refused", [this, message]() {
++                NOTIFY_WARNING("{}", message.empty() ? std::string(lv_tr("Failed")) : message);
++                query();
++            });
++        },
++        0, /*silent=*/false, /*on_queued=*/nullptr, /*caller_surfaces_errors=*/true);
++}
++
++void DoorsModel::choose(int row, int index) {
++    if (row < 0 || row >= static_cast<int>(doors_.size())) {
++        return;
++    }
++    const std::string gcode = command(doors_[row].name, index);
++    if (!asks_first(doors_[row].action, index)) {
++        send(gcode);
++        return;
++    }
++    helix::ui::ConfirmOptions opts;
++    opts.owner_token = lifetime_.token();
++    opts.on_cancel = [this]() { show(); };
++    opts.on_dismiss = [this]() { show(); };
++    helix::ui::modal_confirm(
++        lv_tr("Stop the printer when it opens?"),
++        lv_tr("Opening it turns the motors and heaters off at once. A running print is lost and "
++              "can't be resumed.\n\nDon't use this if you clean nozzles, calibrate or change "
++              "filament with it open.\n\nIt runs in the printer's software and is no substitute "
++              "for a protective device."),
++        ModalSeverity::Warning, lv_tr("Use Stop"), [this, gcode]() { send(gcode); }, opts);
++}
++
++DoorsModel& model() {
++    return helix::lazy_global<DoorsModel>("KilnDoorsModel");
++}
++
++} // namespace helix::kiln_doors
+diff --git a/tests/unit/test_settings_advanced.cpp b/tests/unit/test_settings_advanced.cpp
+index 1f2ede0..8049e72 100644
+--- a/tests/unit/test_settings_advanced.cpp
++++ b/tests/unit/test_settings_advanced.cpp
+@@ -108,7 +108,7 @@ const std::vector<Split>& splits() {
+          {"row_cancel_escalation", "container_cancel_escalation_timeout", "row_macro_confirm",
+           "container_ad5x_nozzle_guard_sensitivity", "container_ad5x_nozzle_guard_time"},
+          {"row_estop_confirm", "row_motors_off_confirm", "row_power_confirm",
+-          "container_power_target", "row_ad5x_nozzle_guard", "container_ad5x_nozzle_guard",
++          "container_power_target", "row_ad5x_nozzle_guard", "container_ad5x_nozzle_guard", "row_kiln_door_1",
+           "container_detection", "container_bed_check", "row_fit_check_blocks_autostart",
+           "row_completion_alert", "row_min_toast_severity"}},
+         {"settings_connection_overlay",
+diff --git a/tests/unit/test_settings_kiln_doors.cpp b/tests/unit/test_settings_kiln_doors.cpp
+new file mode 100644
+index 0000000..79dd691
+--- /dev/null
++++ b/tests/unit/test_settings_kiln_doors.cpp
+@@ -0,0 +1,88 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++// Kiln OS: what opening a door or the lid does (Settings > Safety & Alerts)
++
++#include "ui_settings_kiln_doors.h"
++
++#include "core/update_queue.h"
++
++#include "../lvgl_ui_test_fixture.h"
++#include "helix-xml/src/xml/lv_xml.h"
++#include "settings_manager.h"
++
++#include <lvgl.h>
++
++#include "../catch_amalgamated.hpp"
++#include "hv/json.hpp"
++
++using namespace helix::kiln_doors;
++using nlohmann::json;
++
++namespace {
++const json kStatus = {{"kiln_doors",
++                       {{"doors",
++                         {{"door_front", {{"label", "Front door"}, {"open", false}, {"action", "pause"}}},
++                          {"door_top", {{"label", "Lid"}, {"open", true}, {"action", "none"}}}}},
++                        {"blocking", json::array()}}}};
++} // namespace
++
++TEST_CASE("kiln doors: Klipper's status and the command", "[kiln_doors]") {
++    const auto doors = parse(kStatus);
++    REQUIRE(doors.size() == 2);
++    CHECK(doors[0].name == "door_front");
++    CHECK(doors[0].action == Action::Pause);
++    CHECK(doors[1].label == "Lid");
++    CHECK(doors[1].open);
++    CHECK(doors[1].action == Action::None);
++    CHECK(parse(json::object()).empty());
++    CHECK(parse(json{{"kiln_doors", "odd"}}).empty());
++    CHECK(command("door_top", 0) == "KILN_DOORS DOOR=door_top ACTION=none");
++    CHECK(command("door_front", 3) == "KILN_DOORS DOOR=door_front ACTION=hold");
++    CHECK(command("door_front", 4) == "KILN_DOORS DOOR=door_front ACTION=stop");
++    CHECK(command("door_front", 5).empty());
++}
++
++TEST_CASE("kiln doors: only stop asks first, and only when it is new", "[kiln_doors]") {
++    for (int i = 0; i < 4; ++i) {
++        CHECK_FALSE(asks_first(Action::Beep, i));
++    }
++    CHECK(asks_first(Action::Pause, 4));
++    CHECK_FALSE(asks_first(Action::Stop, 4));
++}
++
++TEST_CASE_METHOD(LVGLUITestFixture, "kiln doors: a row per door on Settings > Safety & Alerts",
++                 "[kiln_doors][xml]") {
++    SettingsManager::instance().init_subjects();
++    model().init_subjects();
++    auto* page = static_cast<lv_obj_t*>(
++        lv_xml_create(lv_screen_active(), "settings_safety_overlay", nullptr));
++    REQUIRE(page != nullptr);
++    model().activate(page);
++    auto hidden = [page](const char* name) {
++        lv_obj_t* row = lv_obj_find_by_name(page, name);
++        REQUIRE(row != nullptr);
++        return lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN);
++    };
++    CHECK(hidden("row_kiln_door_1")); // a printer without them
++
++    model().apply(parse(kStatus));
++    helix::ui::UpdateQueue::instance().drain();
++    CHECK_FALSE(hidden("row_kiln_door_1"));
++    CHECK_FALSE(hidden("row_kiln_door_2"));
++    CHECK(hidden("row_kiln_door_3"));
++    auto label = [page](const char* row) {
++        return std::string(lv_label_get_text(
++            lv_obj_find_by_name(lv_obj_find_by_name(page, row), "label")));
++    };
++    CHECK(label("row_kiln_door_1") == "Front door");
++    CHECK(label("row_kiln_door_2") == "Lid");
++    auto selected = [page](const char* row) {
++        return lv_dropdown_get_selected(
++            lv_obj_find_by_name(lv_obj_find_by_name(page, row), "dropdown"));
++    };
++    CHECK(selected("row_kiln_door_1") == 2);
++    CHECK(selected("row_kiln_door_2") == 0);
++
++    model().apply({});
++    lv_obj_delete(page);
++}
+diff --git a/translations/en.yml b/translations/en.yml
+index 5f3314d..632ac39 100644
+--- a/translations/en.yml
++++ b/translations/en.yml
+@@ -1,5 +1,15 @@
+ locale: en
+ translations:
++  # Kiln OS: what opening a door or the lid does (kiln_doors)
++  "Front door": "Front door"
++  "Lid": "Lid"
++  "Nothing": "Nothing"
++  "Beep": "Beep"
++  "Pause in place": "Pause in place"
++  "What happens when it opens. Pause: the print parks. Pause in place: the head stays on the part. Nothing moves until it is shut. Stop: motors and heaters off at once, the print is lost": "What happens when it opens. Pause: the print parks. Pause in place: the head stays on the part. Nothing moves until it is shut. Stop: motors and heaters off at once, the print is lost"
++  "Stop the printer when it opens?": "Stop the printer when it opens?"
++  "Opening it turns the motors and heaters off at once. A running print is lost and can't be resumed.\n\nDon't use this if you clean nozzles, calibrate or change filament with it open.\n\nIt runs in the printer's software and is no substitute for a protective device.": "Opening it turns the motors and heaters off at once. A running print is lost and can't be resumed.\n\nDon't use this if you clean nozzles, calibrate or change filament with it open.\n\nIt runs in the printer's software and is no substitute for a protective device."
++  "Use Stop": "Use Stop"
+   '%d-%d': '%d-%d'
+   ' (again, {} of {})': ' (again, {} of {})'
+   ' (maker 0x{:02X})': ' (maker 0x{:02X})'
+diff --git a/translations/ru.yml b/translations/ru.yml
+index 6ceb372..5983041 100644
+--- a/translations/ru.yml
++++ b/translations/ru.yml
+@@ -1,5 +1,15 @@
+ locale: ru
+ translations:
++  # Kiln OS: what opening a door or the lid does (kiln_doors)
++  "Front door": "Передняя дверца"
++  "Lid": "Крышка"
++  "Nothing": "Ничего"
++  "Beep": "Сигнал"
++  "Pause in place": "Пауза на месте"
++  "What happens when it opens. Pause: the print parks. Pause in place: the head stays on the part. Nothing moves until it is shut. Stop: motors and heaters off at once, the print is lost": "Что произойдёт при открытии. Пауза: печать приостанавливается, голова паркуется. Пауза на месте: голова остаётся на детали. Ничто не движется, пока не закрыто. Стоп: моторы и нагреватели сразу выключаются, печать потеряна"
++  "Stop the printer when it opens?": "Останавливать принтер при открытии?"
++  "Opening it turns the motors and heaters off at once. A running print is lost and can't be resumed.\n\nDon't use this if you clean nozzles, calibrate or change filament with it open.\n\nIt runs in the printer's software and is no substitute for a protective device.": "При открытии моторы и нагреватели сразу выключаются. Текущая печать будет потеряна, продолжить её нельзя.\n\nНе используйте это, если чистите сопла, калибруете или меняете филамент с открытой дверцей.\n\nЭто работает в программе принтера и не заменяет защитное устройство."
++  "Use Stop": "Останавливать"
+   '%d-%d': '%d-%d'
+   ' (again, {} of {})': " (снова, {} из {})"
+   ' (maker 0x{:02X})': ' (производитель 0x{:02X})'
+diff --git a/ui_xml/settings_safety_overlay.xml b/ui_xml/settings_safety_overlay.xml
+index 93ea2ef..3857cb9 100644
+--- a/ui_xml/settings_safety_overlay.xml
++++ b/ui_xml/settings_safety_overlay.xml
+@@ -83,6 +83,33 @@
+           </lv_obj>
+         </lv_obj>
+         <!-- ================================================================== -->
++        <!-- KILN OS DOORS AND LID (only with Klipper's kiln_doors; the labels are the printer's) -->
++        <!-- ================================================================== -->
++        <setting_dropdown_row name="row_kiln_door_1"
++                              label="Door" icon="lock_open"
++                              description="What happens when it opens. Pause: the print parks. Pause in place: the head stays on the part. Nothing moves until it is shut. Stop: motors and heaters off at once, the print is lost"
++                              options="Nothing&#10;Beep&#10;Pause&#10;Pause in place&#10;Stop"
++                              options_tag="Nothing&#10;Beep&#10;Pause&#10;Pause in place&#10;Stop"
++                              bind_selected="kiln_door_1_action" callback="on_kiln_door_1_changed">
++          <bind_flag_if_eq subject="kiln_door_1_shown" flag="hidden" ref_value="0"/>
++        </setting_dropdown_row>
++        <setting_dropdown_row name="row_kiln_door_2"
++                              label="Door" icon="lock_open"
++                              description="What happens when it opens. Pause: the print parks. Pause in place: the head stays on the part. Nothing moves until it is shut. Stop: motors and heaters off at once, the print is lost"
++                              options="Nothing&#10;Beep&#10;Pause&#10;Pause in place&#10;Stop"
++                              options_tag="Nothing&#10;Beep&#10;Pause&#10;Pause in place&#10;Stop"
++                              bind_selected="kiln_door_2_action" callback="on_kiln_door_2_changed">
++          <bind_flag_if_eq subject="kiln_door_2_shown" flag="hidden" ref_value="0"/>
++        </setting_dropdown_row>
++        <setting_dropdown_row name="row_kiln_door_3"
++                              label="Door" icon="lock_open"
++                              description="What happens when it opens. Pause: the print parks. Pause in place: the head stays on the part. Nothing moves until it is shut. Stop: motors and heaters off at once, the print is lost"
++                              options="Nothing&#10;Beep&#10;Pause&#10;Pause in place&#10;Stop"
++                              options_tag="Nothing&#10;Beep&#10;Pause&#10;Pause in place&#10;Stop"
++                              bind_selected="kiln_door_3_action" callback="on_kiln_door_3_changed">
++          <bind_flag_if_eq subject="kiln_door_3_shown" flag="hidden" ref_value="0"/>
++        </setting_dropdown_row>
++        <!-- ================================================================== -->
+         <!-- KILN OS NOZZLE-HIT GUARD (only on a Kiln OS printer: ad5x_weight) -->
+         <!-- Off with the plugin off: switching on enables the plugin (Klipper
+              restarts, not during a print); with it on, NOZZLE_GUARD ENABLE= -->
+-- 
+2.43.0
+
