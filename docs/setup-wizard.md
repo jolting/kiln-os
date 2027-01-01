@@ -750,7 +750,9 @@ and `sensor_object`'s status `enabled`), the step first explains both ways
   4. **After** (`sensor_after`, confirmed with `sensor_after_ready`), then
      `sensor_after_gcode`. This also runs when the measurement fails, so a
      plate left off is always put back and Z homed again on it before the
-     step reports the error.
+     step reports the error. An abort asks nothing more:
+     `sensor_abort_gcode` runs instead, which on the Creator 5 puts the tool
+     back and leaves the axes not homed.
 - **Paper test and printed test:**
   - `z_gcode` (needed; `{tool}`): one tool's paper test, through
     `paper_test` (prompt `paper_test`, as the `probe` step: `ACTION=adjust

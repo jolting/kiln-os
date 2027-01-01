@@ -298,7 +298,15 @@ class MultiheadAlign:
         self.check_carriage(target)
         self.check_ready(toolhead, target)
 
+    def _check_abort(self):
+        """Abort on the guided run that started this: an error at the next
+        touch, and nothing saved (one G-code command may hold many touches)"""
+        setup = self.printer.lookup_object('kiln_setup', None)
+        if getattr(setup, 'abort_requested', False) is True:
+            raise self.gcode.error("%s: aborted" % (self.NAME,))
+
     def _touch(self, toolhead, target, what):
+        self._check_abort()
         # Klipper's own "triggered prior to movement" check needs every
         # attached stepper to move, and a touch moves Z or X/Y, never all:
         # the contact must read open before the touch, and the touch must
@@ -492,6 +500,7 @@ class MultiheadAlign:
 
     def cmd_TOOL_ALIGN_SAVE(self, gcmd):
         name = "TOOL_ALIGN_SAVE"
+        self._check_abort()
         if gcmd.get('AXES', 'XYZ').upper() == 'XY':
             self._save_xy(gcmd)
             return
