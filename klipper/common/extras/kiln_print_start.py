@@ -116,6 +116,13 @@ class KilnPrintStart:
 
         def check():
             self.check_cancel(gcmd)
+            # A guided run's Abort turns the heaters off: it would never get
+            # there, and hold every other command for good
+            if minimum is not None:
+                temp, target = heater.get_temp(self.reactor.monotonic())
+                if target <= 0. and temp < minimum:
+                    raise gcmd.error("%s was turned off while waiting for it"
+                                     " to heat" % (heater.get_name(),))
         wait_heater(self.printer, heater, check, gcmd.error, minimum, maximum)
 
     cmd__PRINT_START_HEAT_help = ("PRINT_START: wait for a heater, a cancel"

@@ -26,6 +26,9 @@
 #   z_gcode:   opens the paper test for tool {tool} (required)
 #   xy_gcode:  aligns tools {tools} ("0,1,2,3") in X/Y and saves the result
 #   xy_text:   what xy_gcode does, shown before it runs
+#   z_object:       its status paper_saved names the tool z_gcode's paper test
+#                   saved (optional: without it, every test counts as saved)
+#   xy_abort_gcode: runs when xy_gcode was aborted or failed (optional)
 #   sensor_gcode:   measures tools {tools} with the sensor and saves each
 #                   tool's X/Y/Z (optional)
 #   sensor_object:  offered only while this object's status has enabled
@@ -94,6 +97,8 @@ class KilnToolOffsets:
             _check_template(config, 'xy_gcode', self.xy_gcode,
                             tools="0,1")
         self.xy_text = config.get('xy_text', XY_TEXT)
+        self.z_object = config.get('z_object', '')
+        self.xy_abort_gcode = config.get('xy_abort_gcode', '')
         self.sensor_gcode = config.get('sensor_gcode', '')
         self.sensor_object = config.get('sensor_object', '')
         self.sensor_text = config.get('sensor_text', SENSOR_TEXT)
@@ -196,6 +201,15 @@ class KilnToolOffsets:
             self.printer.lookup_object('gcode').respond_info(
                 "%s\nZ was homed without the build plate and counts as not"
                 " homed now: put the plate back on, then home again" % (e,))
+
+    def _after(self, script):
+        """Clean up after an abort or an error (as _left_open)"""
+        if not script or self.printer.is_shutdown():
+            return
+        try:
+            self.setup._gcode_raw(script)
+        except self.printer.command_error:
+            logging.exception("kiln_tool_offsets: %s", script)
 
     def _clean(self, tools):
         s = self.setup
@@ -302,7 +316,12 @@ class KilnToolOffsets:
             s.status("T%d: paper test" % (n,),
                      progress=.8 * i / len(tools))
             s.paper_test(self.z_gcode.format(tool=n))
-            done.append(n)
+            obj = self.printer.lookup_object(self.z_object, None) \
+                if self.z_object else None
+            # Left with ABORT: nothing was saved
+            (skipped if obj is not None and obj.get_status(
+                self.printer.get_reactor().monotonic()).get(
+                    'paper_saved') != n else done).append(n)
         xy = None
         if missing:
             xy = False
@@ -313,8 +332,12 @@ class KilnToolOffsets:
             if key == 'print':
                 s.status("X/Y alignment: printing and measuring",
                          progress=.8, action="printing")
-                s.run_gcode(self.xy_gcode.format(
-                    tools=",".join(str(n) for n in tools)))
+                try:
+                    s.run_gcode(self.xy_gcode.format(
+                        tools=",".join(str(n) for n in tools)))
+                except Exception:
+                    self._after(self.xy_abort_gcode)
+                    raise
                 xy = True
             else:
                 xy = False
