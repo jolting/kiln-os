@@ -190,7 +190,7 @@ running_version() {	# BOARD: started if it waits; the version it answers with
 
 boot() {
 	mkdir -p "$ST" "$AD5X_RUN" "$KILN_RUN"
-	rm -f "${AD5X_RUN:?}/mcu-state" "${AD5X_RUN:?}/screen-hold"
+	rm -f "${AD5X_RUN:?}/mcu-state"
 	[ -d "$FW" ] || return 0	# an image without the boards' firmware
 	if [ -f "$AD5X_DATA/ad5x/mcu.disable" ]; then
 		say "mcu.disable: no board updates"
@@ -254,8 +254,6 @@ boot() {
 		echo "$n" > "$ST/power-asks"
 		echo power-cycle > "$AD5X_RUN/mcu-state"
 		say "switch the printer off and on (asked $n of $ASKS):$power"
-		# S70helixscreen waits with the screen: it would cover the request
-		: > "$AD5X_RUN/screen-hold"
 		show mcu-powercycle
 	else
 		echo failed > "$AD5X_RUN/mcu-state"
