@@ -157,7 +157,7 @@ class PurgeBox:
             cur_x, cur_y = toolhead.get_position()[:2]
             if abs(cur_x - x) < .01 and abs(cur_y - y) < .01:
                 pass
-            elif abs(cur_y - y) < .01:
+            elif abs(cur_y - y) < .01 and cur_x > self.clear_x:
                 # Level with the spot already: along X only (no Y move)
                 toolhead.manual_move([x, None, None], speed)
             elif cur_x > self.clear_x:

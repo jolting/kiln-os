@@ -596,6 +596,20 @@ class Creator5Carriage:
             " cylinder 2 mm tall, then the probe pin touches them.",
             "Keep your hands out until the results show."],
             [("Print them", "ok", "primary")])
+        try:
+            self._cylinders()
+        except Exception:
+            # Abort or an error: a tool may still be on the carriage, its
+            # nozzle down at the part
+            if not self.printer.is_shutdown():
+                try:
+                    s._gcode_raw("_KILN_ALIGN_CYLINDERS_STOPPED")
+                except self.printer.command_error:
+                    logging.exception("creator5_carriage: after the cylinders")
+            raise
+
+    def _cylinders(self):
+        s = self.setup
         self._mark(None, '')
         s.status("Printing the cylinders", progress=.1, action="printing")
         tools = ",".join(str(n) for n in range(TOOLS))

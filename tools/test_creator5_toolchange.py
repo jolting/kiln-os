@@ -112,7 +112,13 @@ class GCode:
         self.hook = None
 
     def register_command(self, cmd, func, desc=None):
+        if func is None:
+            return self.commands.pop(cmd, None)
         self.commands[cmd] = func
+
+    def create_gcode_command(self, command, line, params):
+        # As Klipper: a handler reads the parameters from the line
+        return GCmd(self, **dict(kv.split('=') for kv in line.split()[1:]))
 
     def run_script_from_command(self, line):
         self.ran.append(line)
@@ -128,6 +134,9 @@ class GCmd:
 
     def __init__(self, gcode, **params):
         self.gcode, self.params = gcode, params
+
+    def get_command_parameters(self):
+        return dict(self.params)
 
     def get(self, name, default=sentinel):
         if name in self.params:
@@ -148,7 +157,7 @@ class GCmd:
             raise CommandError("%s out of range" % (name,))
         return v
 
-    def get_int(self, name, default=sentinel):
+    def get_int(self, name, default=sentinel, minval=None, maxval=None):
         return int(self.get(name, default))
 
     def respond_info(self, msg, log=True):
@@ -333,6 +342,14 @@ class Printer:
 
     def get_reactor(self):
         return self.reactor
+
+    def load_object(self, config, name):
+        # gcode_move's own command, as it is when the module takes it over
+        if name == 'gcode_move':
+            self.offsets = []
+            self.gcode.register_command(
+                'SET_GCODE_OFFSET', lambda g: self.offsets.append(g.params))
+        return self.objects[name]
 
     def lookup_object(self, name, default=sentinel):
         if name in self.objects:
@@ -1706,6 +1723,63 @@ check("a release that never opens: stops in the dock, the lock motor at rest"
       and p.toolhead.moves[-1][0] == (DOCK_X[2], DOCK_Y[2], None))
 p, vref, err = failing("G4 P")
 check("... also when it fails after the release", err and vref.value == .05)
+
+# SET_GCODE_OFFSET Z= alone: on top of the head's own height (Mainsail's
+# "clear" sends Z=0 MOVE=1 with T1's 2.99 in the live offset)
+p, mod = make({'enable': True, 'dry_run': False})
+mod.applied_z = 2.99
+p.objects['gcode_move'].get_status = lambda e=None: {
+    'homing_origin': [0., 0., 3.04, 0.]}
+run(p, "SET_GCODE_OFFSET", Z='0', MOVE='1')
+run(p, "SET_GCODE_OFFSET", X='0', Y='0', Z='0')
+run(p, "SET_GCODE_OFFSET", Z_ADJUST='0.05', MOVE='1')
+check("SET_GCODE_OFFSET Z=0 takes away the Z adjust, not T1's height (%s)"
+      % (p.offsets[0],), p.offsets[0] == {'Z': '2.990000', 'MOVE': '1'})
+check("... the whole offset (Kiln's macros) and an adjust as Klipper's",
+      p.offsets[1:] == [{'X': '0', 'Y': '0', 'Z': '0'},
+                        {'Z_ADJUST': '0.05', 'MOVE': '1'}])
+p.objects['gcode_move'].get_status = lambda e=None: {
+    'homing_origin': [0., 0., 0., 0.]}
+run(p, "SET_GCODE_OFFSET", Z='0.1')
+check("... after the whole offset was cleared: Klipper's too",
+      p.offsets[-1] == {'Z': '0.1'})
+# A Z adjust stays with its tool until the print ends
+p, mod = make({'enable': True, 'dry_run': False})
+origin = [0., 0., 0., 0.]
+p.objects['gcode_move'].get_status = lambda e=None: {'homing_origin': origin}
+p.objects['print_stats'] = stats = PrintStats('printing')
+heights = {1: 2.99, 2: 3.04}
+mod.tool_offset = lambda n: (0., 0., heights[n])
+
+
+def offset_z(n):
+    step = mod._offset_step(n)
+    mod.applied_z = step[2]
+    origin[2] = float(step[1].split("Z=")[1].split()[0])
+    return origin[2]
+
+
+first = offset_z(1)
+origin[2] += .1             # the screen: nozzle 0.1 higher, T1 on
+mod._note_adjust(1)
+second = offset_z(2)
+mod._note_adjust(2)
+check("a Z adjust of 0.1 on T1 stays with T1 over a change to T2 and back",
+      (first, second, offset_z(1)) == (2.99, 3.04, 3.09))
+check("... the screen still sees T1's own height in it", mod.applied_z == 2.99)
+for cb in p.handlers["virtual_sdcard:reset_file"]:
+    cb()
+check("... gone with the next print or a cancel", offset_z(1) == 2.99)
+origin[2] += .1
+mod._note_adjust(1)
+stats.state = 'complete'
+check("... and not used once the print is over", offset_z(1) == 2.99)
+p, mod = make({'enable': True, 'dry_run': False})
+m = p.objects['filament_motion_sensor motion_t1']
+m.runout_helper.filament_present = False
+err = run(p, "KILN_MOTION_REARM", T='1')
+check("KILN_MOTION_REARM: T1's motion sensor watches again (%s)" % (err,),
+      err is None and m.runout_helper.filament_present)
 
 print("%d failed" % (fails,) if fails else "all passed")
 sys.exit(1 if fails else 0)

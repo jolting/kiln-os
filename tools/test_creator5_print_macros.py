@@ -179,6 +179,9 @@ class Sim:
         self.profiles = {'default': {}}
         self.mesh = None
         self.objects = []
+        self.in_object, self.excluded = None, []
+        self.held, self.back_to = set(), None
+        self.rearmed = []           # motion sensors watching again
         self.state = 'printing'
         self.sd = None              # a file's print: the line's position
         self.materials = [('PLA', '#FF8800'), ('PETG', None), (None, None),
@@ -244,7 +247,9 @@ class Sim:
                 'filament_detected': self.filament[n], 'enabled': True}
         p['bed_mesh'] = {'profiles': self.profiles,
                          'mesh_matrix': self.mesh or [[]]}
-        p['exclude_object'] = {'objects': self.objects}
+        p['exclude_object'] = {'objects': self.objects,
+                               'current_object': self.in_object,
+                               'excluded_objects': list(self.excluded)}
         p['print_stats'] = {'state': self.state}
         p['virtual_sdcard'] = {'is_active': self.sd is not None
                                and self.state == 'printing',
@@ -322,6 +327,19 @@ class Sim:
             raise Violation("unknown command %s (%s)" % (cmd, line))
         handler(params)
         self.check_invariants(line)
+
+    def do_KILN_MOTION_REARM(self, p):
+        self.rearmed.append(int(p['T']))
+
+    def do_KILN_EXCLUDE(self, p):
+        if 'HOLD' in p or 'END' in p:
+            self.held.add(p.get('HOLD', 'end'))
+            if self.in_object in self.excluded:
+                self.back_to, self.in_object = self.in_object, None
+        else:
+            self.held.discard(p['RELEASE'])
+            if not self.held and self.back_to:
+                self.in_object, self.back_to = self.back_to, None
 
     def renamed_to(self, old):
         return None
@@ -1316,6 +1334,69 @@ s = printing_sim()
 s.state = 'standby'
 err = attempt(s, "_KILN_RUNOUT TOOL=1 SENSOR=filament_t1")
 check("not printing: nothing", err is None and not s.paused and not s.said)
+
+# --- A taller part already printed (a print by object) ---------------------
+def over_tower(script, top=40.):
+    """T1 prints low beside a finished part `top` mm tall; the lowest bed
+    Z of every X/Y move in script, less the height where T1's nozzle meets
+    the part's top"""
+    s = printing_sim()
+    s.macros['_KILN_PRINT_TOP']['variables'].update(z=top, on=1)
+    s.tool_temps[2] = 220.
+    low = []
+
+    def look(sim, cmd, params):
+        if (cmd == 'G1' and ('X' in params or 'Y' in params)
+                or cmd in ('TRASH_OFFSET', 'SELECT_TOOL', 'UNSELECT_TOOL')):
+            low.append(sim.pos['z'])
+    s.on_command = look
+    err = attempt(s, script)
+    return s, err, min(low) - top - DROPS[1]
+
+
+for script in ("PAUSE", "_KILN_TOOL_CHANGE T=2", "PRINT_END", "CANCEL_PRINT"):
+    s, err, clear = over_tower(script)
+    check("%s beside a finished part 40 mm tall: crosses %.1f mm above it (%s)"
+          % (script, clear, err), err is None and clear > 9.)
+s, err, clear = over_tower("PAUSE", top=4.8)
+check("PAUSE on the tallest part itself: 5 mm as before",
+      err is None and "G1 Z9.8 F1200" in lines(s, 'G1'))
+
+# --- An object excluded on the screen --------------------------------------
+for script in ("_KILN_TOOL_CHANGE T=2", "PAUSE\nRESUME"):
+    s = printing_sim()
+    s.tool_temps[2] = 220.
+    s.in_object, s.excluded = 'CUBE_B', ['CUBE_B']
+    inside = []
+    s.on_command = lambda sim, cmd, p: inside.append(cmd) if (
+        cmd == 'G1' and sim.in_object in sim.excluded) else None
+    err = attempt(s, script)
+    check("%s inside an excluded object: its moves count, then back in it"
+          " (%s; %s)" % (script.replace('\n', ', '), err, inside),
+          err is None and not inside and s.in_object == 'CUBE_B')
+
+# --- RESUME: the sensor, the motors, TEMP= ---------------------------------
+s = printing_sim()
+err = attempt(s, "_KILN_RUNOUT TOOL=1 SENSOR=motion_t1\nRESUME")
+check("RESUME after a clog: T1's motion sensor watches again (%s)" % (err,),
+      err is None and s.rearmed == [1])
+s = printing_sim()
+err = attempt(s, "PAUSE")
+s.gpos_base['z'] += .1      # a Z adjust while paused
+err = err or attempt(s, "RESUME")
+check("a Z adjust made in a pause stays after RESUME (%s)" % (err,),
+      err is None and abs(s.gpos_base['z'] - DROPS[1] - .1) < 1e-6)
+s = printing_sim()
+err = attempt(s, "PAUSE\nTURN_OFF_HEATERS\nM84")
+s.log = []
+err = attempt(s, "RESUME")
+check("RESUME after the motors went off: refused, nothing heats (%s)" % (err,),
+      err and "cancel the print" in err and not moved_or_heated(s))
+s = printing_sim()
+err = attempt(s, "PAUSE\nLOAD_FILAMENT TEMP=240")
+check("LOAD_FILAMENT TEMP=240 in a pause: the print's 220 after it (%s)"
+      % (err,), err is None and s.targets['extruder1'] == 220.
+      and "KILN_TOOL_TEMP T=1 S=240.0 WAIT=1" in lines(s, 'KILN_TOOL_TEMP'))
 
 # --- Load and unload, idle -------------------------------------------------
 s = Sim()

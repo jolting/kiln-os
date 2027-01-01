@@ -155,6 +155,7 @@ class Creator5NozzleFloor:
         # the pin's offset from the print, the same every run): where the
         # next one's touches start
         self.align_hint = None
+        self.paper_saved = None     # the tool the last paper test saved
         self.paper = None
         # The paper test's lowest Z for its tool (saved height minus
         # paper_margin, or min_drop with none)
@@ -498,7 +499,8 @@ class Creator5NozzleFloor:
                 'measured': [None if m is None else list(m[:2])
                              for m in self.measured],
                 'bowl_zone': self.zone is not None,
-                'sources': list(self.sources)}
+                'sources': list(self.sources),
+                'paper_saved': self.paper_saved}
 
     cmd_NOZZLE_FLOOR_help = ("Report each tool's drop below the probe pin and"
                              " the Z floor now")
@@ -755,9 +757,16 @@ class Creator5NozzleFloor:
             from . import manual_probe
         except ImportError:
             import manual_probe
-        manual_probe.ManualProbeHelper(
+        self.paper_saved = None
+        helper = manual_probe.ManualProbeHelper(
             self.printer, gcmd,
             lambda pos: self._paper_done(number, pos))
+        # Klipper's ACCEPT refuses a place at or above the start. Here the
+        # start is the saved height, and a nozzle saved too low has to go up
+        start_pos = getattr(helper, 'start_position', None)
+        if start_pos is not None:
+            helper.start_position = (list(start_pos[:2]) + [float('inf')]
+                                     + list(start_pos[3:]))
 
     def _paper_done(self, number, kin_pos):
         self.paper = None
@@ -773,9 +782,10 @@ class Creator5NozzleFloor:
             try:
                 self.set_tool_offset(number, z=kin_pos[2], what=name)
             except self.printer.command_error as e:
-                gcode.respond_info("%s (check the nozzle and the plate)"
-                                   % (e,))
-                return
+                # (an error: a screen must not take it for saved)
+                raise self.printer.command_error(
+                    "%s (check the nozzle and the plate)" % (e,))
+            self.paper_saved = number
             gcode.respond_info(
                 "%s: T%d paper at Z %.3f: saved as its nozzle height%s"
                 % (name, number, kin_pos[2], " (was %.3f)" % (old,)
@@ -793,8 +803,16 @@ class Creator5NozzleFloor:
                                    " [METHOD=side|top] [POINTS=6]"
                                    " [SIDE_SPEED=2]")
 
+    def _check_abort(self, name):
+        """Abort on the guided run that started this: one G-code command
+        holds every cylinder and the saving"""
+        setup = self.printer.lookup_object('kiln_setup', None)
+        if getattr(setup, 'abort_requested', False) is True:
+            raise self.printer.command_error("%s: aborted" % (name,))
+
     def cmd_KILN_ALIGN_MEASURE(self, gcmd):
         name = "KILN_ALIGN_MEASURE"
+        self._check_abort(name)
         number = gcmd.get_int('T', minval=0, maxval=TOOLS - 1)
         cx = gcmd.get_float('X')
         cy = gcmd.get_float('Y')
@@ -1148,6 +1166,7 @@ class Creator5NozzleFloor:
 
     def cmd_KILN_ALIGN_RESULT(self, gcmd):
         name = "KILN_ALIGN_RESULT"
+        self._check_abort(name)
         ref = gcmd.get_int('REF', 0, minval=0, maxval=TOOLS - 1)
         apply = gcmd.get_int('APPLY', 0, minval=0, maxval=1)
         if self.measured[ref] is None:

@@ -6,6 +6,21 @@ v1.3.1-rc8 are in `CHANGELOG.md`.
 
 ## Unreleased
 
+- **prints that were lost or hit a part, fixed.** Each was seen in the simulator before the fix and is gone there after it:
+  - Print by object: a pause, a tool change, the end and a cancel now lower the bed below the tallest finished part before the head travels (as on the AD5X). Before, the nozzle crossed a 40 mm part at 5 to 10 mm.
+  - Excluding an object no longer ends a print with several tools at its next tool change or pause.
+  - After a clog or an empty spool, RESUME watches the filament again. Before, a print whose filament still didn't move ran to its end in the air.
+  - Mainsail's clear button for the Z offset takes away the Z adjust only. Before, it drove the nozzle 3 mm down, into the part.
+  - A tool change by hand in a pause goes back to the purge spot. Before, it could be refused there.
+- **a Z adjust made during a print stays with its tool until the print ends.** It was lost at the next tool change, and one made in a pause at RESUME. Nothing saves it by itself, as before.
+- **filament:** `LOAD_FILAMENT`, `UNLOAD_FILAMENT` and `PURGE_FILAMENT` heat to the material's temperature, not to what the tool was last heated to. In a pause `TEMP=` counts for that one command, and a standby temperature no longer stops them.
+- **RESUME after the motors went off** says at once that the print can't go on. Before, it heated and purged first.
+- **from the purge spot** (Park Toolhead, Load Filament) a print, homing Z, a bed mesh and the input shaper start as from anywhere else. They were refused.
+- **the paper test can raise a nozzle height**, not only lower it. What Klipper refused was shown as saved.
+- **calibration steps:** Abort while the bed heats for the printed X/Y test no longer blocks the printer until a restart, and an abort later puts the tool back. The Bed sensor step also works when the plate goes back on after more than 10 minutes. A paper test that was left isn't reported as set.
+- **chamber fans** a file turned on go off at the print's end, on a cancel and after the idle timeout.
+- **"Save Z offset" in Fluidd and Mainsail** saves the Z adjust as the height of the nozzle on the carriage.
+
 - **calibration on the bowl, several faults fixed.** Each was seen in the simulator before the fix and is gone there after it:
   - The setup's Bed sensor way saved every nozzle height 0.085 mm too low (`height_correction` was left out). The Calibration page's Nozzle heights was right.
   - Abort works within seconds in the bowl measurement and in Motor ripple. Before, both ran on to their end, and the bowl's values were still saved.

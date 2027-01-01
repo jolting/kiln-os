@@ -1268,8 +1268,9 @@ each tool's material as the AD5X keeps its IFS slots', with the same helpers: `K
 T=<n> TYPE= COLOR= TEMP= SPOOL_ID= VENDOR= NAME= FILAMENT_ID= BED_TEMP=` (absent keeps, empty
 clears, a new type clears the spool's details; `BED_TEMP` up to the bed's `max_temp`, 120),
 `KILN_MATERIALS`, `printer.kiln_materials`, saved as `kiln_materials` in variables.cfg. Load,
-unload and purge heat a tool to the print's temperature, else its material's (`TEMP=`, else
-the type's: PLA 220, PETG 250, ...; `temp_<type>` options change them), else 220. The wizard's
+unload and purge heat a tool to its material's temperature (`TEMP=`, else the type's: PLA 220,
+PETG 250, ...; `temp_<type>` options change them), without one to what it was last heated to, at
+least 220. In a pause: to the print's. The wizard's
 filament step sets the types. A plugin that manages the filament turns it off (`enable: False`
 in its plugin.cfg) and replaces the load macros (`docs/plugin-api.md`, "A plugin that manages
 the filament").
@@ -1478,7 +1479,7 @@ the cylinders' X/Y correction (`tool_xy_offset_t<n>`) on top; the next save writ
 | `KILN_Z_OFFSET [T=<n>] SET=<mm>` | Saves tool n's height (default: the tool on the carriage); for the tool on the carriage the live offset follows (`SET_GCODE_OFFSET Z_ADJUST=`, `MOVE=0`: from the next move) |
 | `KILN_Z_OFFSET [T=<n>] ADJUST=<mm>` | The same, by a step (+ raises the nozzle off the plate) |
 | `KILN_Z_OFFSET ALL=1 ADJUST=<mm>` | The bed's height, for every tool: all known heights by the same step (at most 0.5 mm), all of them or none. What one nozzle has over another stays. The screen's first-layer coach saves its result this way; a new bowl measurement replaces it |
-| `KILN_Z_OFFSET SAVE=1` | Saves the tool on the carriage's live Z offset (its height plus a babystep made during a print, the screen's Z adjust) as its height, on request only. A Z adjust belongs to its print: `PRINT_END`'s dock drops it, nothing saves it by itself. The live offset stays as it is |
+| `KILN_Z_OFFSET SAVE=1` | Saves the tool on the carriage's live Z offset (its height plus a babystep made during a print, the screen's Z adjust) as its height, on request only. A Z adjust belongs to its tool until the print ends: kept over tool changes, a pause and `RESUME`, gone after `PRINT_END` or a cancel, and nothing saves it by itself. The live offset stays as it is |
 | `KILN_Z_OFFSET_CALIBRATE [T=<n>]` | The paper test (below) |
 | `KILN_XY_OFFSET` | Each tool's X/Y offset |
 | `KILN_XY_OFFSET [T=<n>] X=<mm> Y=<mm>` | Saves tool n's X/Y (either axis alone keeps the other) |
