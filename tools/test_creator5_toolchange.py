@@ -1774,6 +1774,22 @@ origin[2] += .1
 mod._note_adjust(1)
 stats.state = 'complete'
 check("... and not used once the print is over", offset_z(1) == 2.99)
+stats.state = 'printing'
+for before in (None, .1):
+    # G-code that clears the whole offset, then an adjust: 0.05 is not
+    # "0.05 minus the tool's height"
+    mod.print_adjust.clear()
+    offset_z(1)
+    if before:
+        origin[2] += before
+        mod._note_adjust(1)
+        offset_z(1)
+    origin[2] = .05
+    mod._note_adjust(1)
+    offset_z(2)
+    check("the whole offset cleared, then +0.05%s: T1 comes back at its own"
+          " height" % (" (0.1 kept before)" if before else "",),
+          offset_z(1) == 2.99)
 p, mod = make({'enable': True, 'dry_run': False})
 m = p.objects['filament_motion_sensor motion_t1']
 m.runout_helper.filament_present = False

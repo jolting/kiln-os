@@ -60,6 +60,8 @@ import logging
 
 # mm of filament a picked-up head's motion sensor always lets through
 SENSOR_LEFT_MIN = 5.
+# mm a Z adjust can be at most (_note_adjust). The heads are about 3 mm high
+MAX_ADJUST = 1.
 # What a head's two switches say (dock: in its dock; grip: seated against
 # the carriage)
 DOCKED, CARRIAGE, AWAY, CONFLICT = "docked", "carriage", "away", "conflict"
@@ -676,7 +678,14 @@ class MultiheadChange:
             return
         live = self.printer.lookup_object('gcode_move').get_status(
             None)['homing_origin'][2]
-        self.print_adjust[number] = round(live - height, 4)
+        adjust = round(live - height, 4)
+        if abs(adjust) > MAX_ADJUST:
+            # Not somebody's adjustment: the whole offset was set to 0 in
+            # between, height and all. Kept, it would lower this tool by its
+            # own height at the next change
+            self.print_adjust.pop(number, None)
+            return
+        self.print_adjust[number] = adjust
 
     def head_z_offset(self):
         """The part of the live Z offset that is the head's height: 0 after
