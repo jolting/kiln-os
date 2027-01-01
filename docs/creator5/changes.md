@@ -6,6 +6,12 @@ v1.3.1-rc8 are in `CHANGELOG.md`.
 
 ## Unreleased
 
+- **the front door and the lid each have their own setting** (Creator 5 Pro): nothing, a message and a beep (as before), pause the print, or stop the printer. `KILN_DOORS DOOR=door_front|door_top ACTION=none|beep|pause|stop`, saved.
+  - Pause: the print parks, and nothing moves until it is shut. Filament can still be changed.
+  - Stop: motors and heaters go off at once and the print is lost, whenever something is hot or moves. Don't use it if you clean nozzles, calibrate or change filament with the door open on your own. When Kiln itself asks you to reach in, it never stops the printer, and waits with the next move until the door is shut.
+  - It runs in the printer's software and is no substitute for a protective device.
+  - Any printer with switches on its enclosure can use it (`[kiln_doors]`).
+
 - **prints that were lost or hit a part, fixed.** Each was seen in the simulator before the fix and is gone there after it:
   - Print by object: a pause, a tool change, the end and a cancel now lower the bed below the tallest finished part before the head travels (as on the AD5X). Before, the nozzle crossed a 40 mm part at 5 to 10 mm.
   - Excluding an object no longer ends a print with several tools at its next tool change or pause.
