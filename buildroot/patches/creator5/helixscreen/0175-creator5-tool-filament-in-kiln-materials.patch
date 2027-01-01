@@ -1,0 +1,1027 @@
+From af19dfcdc40bdf44d6e3c140f6b4f0ecc4f44322 Mon Sep 17 00:00:00 2001
+From: Hunter Laux <hunterlaux@gmail.com>
+Date: Fri, 1 Jan 2027 01:49:14 -0700
+Subject: [PATCH] tool changer: keep each tool's filament in Kiln's
+ kiln_materials
+
+An edit on the Filament page never reached Kiln on the Creator 5, and Kiln's
+own lane records replaced it at the next start. Where printer.kiln_materials
+exists, an edit is now sent as KILN_SET_MATERIAL (type, color, spool details,
+temperatures) and the slot shows what the object states. Kiln writes lane_data
+there, so only what it has no field for is kept, in a namespace of our own
+(the debug bundle lists it). Nothing changes on a printer without the object.
+---
+ include/ams_backend_toolchanger.h              |  32 ++-
+ include/toolchanger_addon.h                    |  15 ++
+ src/printer/ams_backend.cpp                    |   3 +-
+ src/printer/ams_backend_toolchanger.cpp        | 187 ++++++++++++++-
+ src/printer/firmware_lane_writer.cpp           |  78 ++++---
+ src/printer/toolchanger_addon.cpp              |  88 ++++++-
+ tests/unit/test_debug_bundle_no_secrets.cpp    |   6 +-
+ tests/unit/test_toolchanger_kiln_materials.cpp | 310 +++++++++++++++++++++++++
+ 8 files changed, 675 insertions(+), 44 deletions(-)
+
+diff --git a/include/ams_backend_toolchanger.h b/include/ams_backend_toolchanger.h
+index acaca16..7de9474 100644
+--- a/include/ams_backend_toolchanger.h
++++ b/include/ams_backend_toolchanger.h
+@@ -72,6 +72,11 @@ class AmsBackendToolChanger : public AmsSubscriptionBackend,
+                               public helix::ILaneEmptySettle,
+                               public helix::IOwnToolNumbers {
+   public:
++    /// HelixScreen's own lane records (extras_only()) where the firmware keeps
++    /// each tool's material and writes lane_data itself (Kiln's kiln_materials).
++    /// Listed in private_lane_record_namespaces().
++    static constexpr const char* kOverrideNamespace = "helix-screen-toolchanger-overrides";
++
+     [[nodiscard]] void* capability(helix::TypeTag tag) override {
+         if (tag == helix::type_tag<helix::IFeederControl>()) {
+             return static_cast<helix::IFeederControl*>(this);
+@@ -686,13 +691,18 @@ class AmsBackendToolChanger : public AmsSubscriptionBackend,
+     SlotInfo* cached_slot_locked(int slot_index) override;
+ 
+     /// Whether this machine's firmware holds each head's colour and material
+-    /// (a material source with a writer, whose slots and palette a frame has
+-    /// carried): an edit writes them there, and the lane record copies them
+-    /// from the firmware. Caller holds mutex_.
++    /// (a material source with a writer, whose slots and, for write_gcode, the
++    /// palette a frame has carried): an edit writes them there, and the lane
++    /// record copies them from the firmware. Caller holds mutex_.
+     [[nodiscard]] bool firmware_holds_identity_locked() const;
+ 
+     /// Copy each head's firmware colour and material into its record.
+     void on_lane_records_read_locked() override;
++    /// On a private store, the fields the firmware holds stay out of it.
++    void configure_lane_record_store_locked(helix::ams::FilamentSlotOverrideStore& store) override;
++    /// Where the firmware writes the lane records: the slot back to what it
++    /// states and our own notes, so nothing an earlier paint wrote stays.
++    void prepare_lane_repaint_locked(int slot_index, SlotInfo& slot) override;
+     [[nodiscard]] std::optional<AmsAction> step_action_locked() const override {
+         return step_action_;
+     }
+@@ -992,6 +1002,14 @@ class AmsBackendToolChanger : public AmsSubscriptionBackend,
+     std::optional<std::vector<std::string>> firmware_valid_types_;
+     std::optional<std::vector<std::pair<int, std::uint32_t>>> firmware_palette_;
+     bool firmware_slots_seen_ = false;
++    /// The types the firmware has a temperature of its own for.
++    std::vector<std::string> firmware_types_with_temp_;
++    /// Per head, the spool's details as the firmware last stated them, where it
++    /// keeps them (MaterialSource::edit_gcode). Under mutex_.
++    std::vector<std::optional<helix::lane_writer::SlotIdentity>> firmware_spools_;
++    /// Per head, the type an edit of ours sent and the firmware has not stated
++    /// yet. Under mutex_.
++    std::unordered_map<int, std::string> type_awaiting_echo_;
+     /// Each head's material and colour as the firmware last stated them, so a
+     /// frame restating them is not taken for a change.
+     std::vector<std::optional<std::pair<std::string, std::uint32_t>>> firmware_slot_values_;
+@@ -1153,6 +1171,14 @@ class AmsBackendToolChanger : public AmsSubscriptionBackend,
+     /// Caller holds mutex_.
+     void apply_material_reading_locked(const helix::toolchanger_addon::MaterialReading& reading);
+ 
++    /// The gcode that stores the edit @p info, just staged as @p slot_index's
++    /// record, through MaterialSource::edit_gcode. @p before is the slot ahead
++    /// of the edit, @p type the type as the firmware takes it. Caller holds
++    /// mutex_.
++    [[nodiscard]] std::string material_edit_gcode_locked(int slot_index, const SlotInfo& before,
++                                                         const SlotInfo& info,
++                                                         const std::string& type) const;
++
+     /// Is this slot's toolhead on the carriage, as far as anything can tell?
+     /// The one rule behind can_unload_from_toolhead() and
+     /// slot_is_actively_loaded(), which ask it for different reasons and must
+diff --git a/include/toolchanger_addon.h b/include/toolchanger_addon.h
+index 400cafb..216f7a4 100644
+--- a/include/toolchanger_addon.h
++++ b/include/toolchanger_addon.h
+@@ -25,6 +25,7 @@
+ // toolchanger_addon.cpp - no call site changes.
+ 
+ #include "core/tool_number_style.h"
++#include "firmware_lane_writer.h"
+ #include "json_fwd.h"
+ #include "macro_choice.h"
+ #include "toolhead_style.h"
+@@ -161,6 +162,8 @@ struct SlotMaterial {
+     std::optional<std::uint32_t> rgb; ///< nullopt when unset or unparseable
+     /// Per-head filament presence, nullopt when the frame did not say.
+     std::optional<bool> filament_present;
++    /// The spool's details, where the firmware keeps them beside the material.
++    std::optional<helix::lane_writer::SlotIdentity> identity;
+ };
+ 
+ /// What a firmware material source said in one status frame. Each field is
+@@ -170,6 +173,8 @@ struct MaterialReading {
+     std::optional<std::vector<std::optional<SlotMaterial>>> slots;
+     std::optional<std::vector<std::string>> valid_types;
+     std::optional<std::vector<std::pair<int, std::uint32_t>>> palette; ///< (index, 0xRRGGBB)
++    /// The types the firmware has a handling temperature of its own for, upper case.
++    std::optional<std::vector<std::string>> types_with_temp;
+ };
+ 
+ /// A changer whose firmware stores each slot's material and colour itself.
+@@ -182,6 +187,16 @@ struct MaterialSource {
+     /// and @p rgb one of its palette colours.
+     std::string (*write_gcode)(int slot_index, const std::string& type,
+                                std::uint32_t rgb) = nullptr;
++    /// Set instead of write_gcode on a firmware that takes any type and color,
++    /// keeps the spool's details beside them and writes lane_data itself:
++    /// the gcode that stores the edit. @p type comes from type_for() (empty
++    /// clears it), @p color_hex is bare RRGGBB, empty to clear it and absent to
++    /// keep it, and @p identity_params from lane_writer::slot_identity_params().
++    std::string (*edit_gcode)(int slot_index, const std::string& type,
++                              const std::optional<std::string>& color_hex,
++                              const std::string& identity_params) = nullptr;
++    /// @p material as edit_gcode's firmware takes it, empty when it cannot.
++    std::string (*type_for)(const std::string& material) = nullptr;
+ };
+ 
+ /// Filament feed through a changer's own shim, where the firmware offers one.
+diff --git a/src/printer/ams_backend.cpp b/src/printer/ams_backend.cpp
+index fe8b378..bef0ca5 100644
+--- a/src/printer/ams_backend.cpp
++++ b/src/printer/ams_backend.cpp
+@@ -1056,7 +1056,8 @@ constexpr BackendClassOps kIndxOps{construct_backend<AmsBackendIndx>, nullptr,
+ constexpr BackendClassOps kLaneStatusOps{construct_backend<AmsBackendLaneStatus>, nullptr,
+                                          AmsBackendLaneStatus::required_status_objects};
+ // The caller names the tools through set_discovered_tools() after creation.
+-constexpr BackendClassOps kToolChangerOps{construct_backend<AmsBackendToolChanger>};
++constexpr BackendClassOps kToolChangerOps{construct_backend<AmsBackendToolChanger>, nullptr,
++                                          nullptr, AmsBackendToolChanger::kOverrideNamespace};
+ 
+ // Exact spellings: case matters.
+ constexpr std::string_view kAfcAliases[] = {"afc", "AFC"};
+diff --git a/src/printer/ams_backend_toolchanger.cpp b/src/printer/ams_backend_toolchanger.cpp
+index 59d48c1..3fe9262 100644
+--- a/src/printer/ams_backend_toolchanger.cpp
++++ b/src/printer/ams_backend_toolchanger.cpp
+@@ -19,6 +19,7 @@
+ #include "gcode_response_lines.h"
+ #include "i_moonraker_api.h"
+ #include "json_utils.h"
++#include "lane_apply.h"
+ #include "lane_source_store.h"
+ #include "lane_translation.h"
+ #include "lvgl.h"
+@@ -208,7 +209,18 @@ void AmsBackendToolChanger::on_started() {
+     if (!api_) {
+         return;
+     }
+-    open_lane_record_store("toolchanger");
++    // Where the firmware keeps each tool's material it writes lane_data too, so
++    // only what it has no field for is kept, in a namespace of our own.
++    bool firmware_writes_records = false;
++    {
++        std::lock_guard<std::mutex> lock(mutex_);
++        firmware_writes_records = material_source_.edit_gcode != nullptr;
++    }
++    if (firmware_writes_records) {
++        open_lane_record_store("toolchanger", kOverrideNamespace);
++    } else {
++        open_lane_record_store("toolchanger");
++    }
+ 
+     register_zmod_marker_listener();
+     query_zmod_tool_state();
+@@ -445,8 +457,44 @@ bool AmsBackendToolChanger::lane_holds_another_spool(int slot_index) const {
+ }
+ 
+ bool AmsBackendToolChanger::firmware_holds_identity_locked() const {
+-    return material_source_.present && material_source_.write_gcode && firmware_slots_seen_ &&
+-           firmware_palette_ && !firmware_palette_->empty();
++    if (!material_source_.present || !firmware_slots_seen_) {
++        return false;
++    }
++    return material_source_.edit_gcode ||
++           (material_source_.write_gcode && firmware_palette_ && !firmware_palette_->empty());
++}
++
++void AmsBackendToolChanger::configure_lane_record_store_locked(
++    helix::ams::FilamentSlotOverrideStore& store) {
++    if (!material_source_.edit_gcode) {
++        return;
++    }
++    // Vendor and name stay here as well, for the text the command cannot carry;
++    // weights the firmware has no field for.
++    helix::ams::ExtrasFields fields;
++    fields.remaining_weight = true;
++    fields.total_weight = true;
++    store.set_extras_fields(fields);
++}
++
++void AmsBackendToolChanger::prepare_lane_repaint_locked(int slot_index, SlotInfo& slot) {
++    const auto index = static_cast<size_t>(slot_index);
++    if (!material_source_.edit_gcode || slot_index < 0 || index >= firmware_slot_values_.size() ||
++        !firmware_slot_values_[index]) {
++        return;
++    }
++    const auto it = overrides_.find(slot_index);
++    const helix::ams::FilamentSlotOverride* own = it == overrides_.end() ? nullptr : &it->second;
++    helix::ams::clear_lane_only_identity(slot, own);
++    if (slot.spool_name.empty() && index < tool_names_.size()) {
++        slot.spool_name = tool_names_[index]; // the placeholder initialize_tools() sets
++    }
++    slot.color_name = own ? own->color_name : std::string();
++    slot.material = firmware_slot_values_[index]->first;
++    slot.color_rgb = firmware_slot_values_[index]->second;
++    if (index < firmware_spools_.size() && firmware_spools_[index]) {
++        slot.bed_temp = firmware_spools_[index]->bed_temp.value_or(0);
++    }
+ }
+ 
+ SlotInfo* AmsBackendToolChanger::cached_slot_locked(int slot_index) {
+@@ -1063,6 +1111,7 @@ void AmsBackendToolChanger::handle_status(const nlohmann::json& params) {
+         if (state_changed && !system_info_.units.empty()) {
+             auto& slots = system_info_.units[0].slots;
+             for (size_t i = 0; i < slots.size(); ++i) {
++                prepare_lane_repaint_locked(static_cast<int>(i), slots[i]);
+                 apply_resolved_lane(slots[i], static_cast<int>(i));
+             }
+         }
+@@ -1385,6 +1434,9 @@ void AmsBackendToolChanger::apply_material_reading_locked(
+     if (reading.palette) {
+         firmware_palette_ = *reading.palette;
+     }
++    if (reading.types_with_temp) {
++        firmware_types_with_temp_ = *reading.types_with_temp;
++    }
+     if (!reading.slots) {
+         return;
+     }
+@@ -1402,11 +1454,29 @@ void AmsBackendToolChanger::apply_material_reading_locked(
+         if (i >= firmware_slot_values_.size()) {
+             firmware_slot_values_.resize(i + 1);
+         }
+-        std::pair<std::string, std::uint32_t> value{slot->material, slot->rgb.value_or(0)};
++        std::pair<std::string, std::uint32_t> value{
++            slot->material, slot->rgb.value_or(slot->identity ? kAmsDefaultSlotColor : 0)};
+         auto& seen = firmware_slot_values_[i];
+         if (seen && *seen != value) {
+             restated = true;
+         }
++        if (slot->identity) {
++            const auto sent = type_awaiting_echo_.find(static_cast<int>(i));
++            const bool ours =
++                sent != type_awaiting_echo_.end() && sent->second == slot->material;
++            if (ours) {
++                type_awaiting_echo_.erase(sent);
++            } else if (sent == type_awaiting_echo_.end() && seen &&
++                       seen->first != slot->material) {
++                // Another type set at the printer is another filament, as the
++                // firmware itself has it: our notes described the last one.
++                clear_override_locked(static_cast<int>(i), nullptr);
++            }
++            if (i >= firmware_spools_.size()) {
++                firmware_spools_.resize(i + 1);
++            }
++            firmware_spools_[i] = slot->identity;
++        }
+         seen = std::move(value);
+         // The firmware's statement of what this head holds, replaced whole each
+         // time the frame carries it.
+@@ -1417,6 +1487,27 @@ void AmsBackendToolChanger::apply_material_reading_locked(
+         if (slot->rgb) {
+             vendor.color_rgb = *slot->rgb;
+         }
++        if (slot->identity) {
++            vendor.spoolman_id = slot->identity->spool_id;
++            // Our record's text with the characters the command cannot carry
++            // dropped is that text: the record shows it whole.
++            const auto own = overrides_.find(static_cast<int>(i));
++            const auto is_ours_sent =
++                [&](const std::string& stated,
++                    std::string helix::ams::FilamentSlotOverride::*field) {
++                    return own != overrides_.end() && own->second.*field != stated &&
++                           helix::lane_writer::sendable_text(own->second.*field) == stated;
++                };
++            if (!slot->identity->vendor.empty() &&
++                !is_ours_sent(slot->identity->vendor, &helix::ams::FilamentSlotOverride::brand)) {
++                vendor.brand = slot->identity->vendor;
++            }
++            if (!slot->identity->name.empty() &&
++                !is_ours_sent(slot->identity->name,
++                              &helix::ams::FilamentSlotOverride::spool_name)) {
++                vendor.spool_name = slot->identity->name;
++            }
++        }
+         helix::ams::ingest(lane_id(static_cast<int>(i)), vendor);
+         // What the record copies at the next read (on_lane_records_read_locked):
+         // a head stating both, and not reported empty.
+@@ -3204,6 +3295,54 @@ bool AmsBackendToolChanger::can_cancel_operation() const {
+ 
+ // Configuration Operations
+ 
++std::string AmsBackendToolChanger::material_edit_gcode_locked(int slot_index,
++                                                              const SlotInfo& before,
++                                                              const SlotInfo& info,
++                                                              const std::string& type) const {
++    const auto index = static_cast<size_t>(slot_index);
++    helix::ams::FilamentSlotOverride record;
++    if (const auto staged = overrides_.find(slot_index); staged != overrides_.end()) {
++        record = staged->second;
++    }
++    record.material = type;
++    helix::lane_writer::SlotIdentity identity;
++    identity.spool_id = record.spoolman_id;
++    identity.vendor = record.brand;
++    if (index >= tool_names_.size() || record.spool_name != tool_names_[index]) {
++        identity.name = record.spool_name; // not initialize_tools()' placeholder
++    }
++    // A Generic preset is only a material claim: sent empty, the firmware names
++    // its own profile for the type.
++    const helix::ams::OrcaFilamentId orca = helix::ams::orca_filament_id_for(record);
++    identity.filament_id = orca.generic ? std::string() : orca.id;
++    // The firmware keeps a temperature the edit does not name, so another type
++    // always states both: the old filament's would stay otherwise.
++    const bool type_changed = before.material != type;
++    if (type_changed || before.bed_temp != info.bed_temp) {
++        identity.bed_temp = type.empty() ? 0 : info.bed_temp;
++    }
++    if (type_changed || before.nozzle_print_temp() != info.nozzle_print_temp()) {
++        // The middle of a material's window is nobody's statement: a type the
++        // firmware has a temperature for keeps that one.
++        const bool generic = info.nozzle_temp_recommended <= 0 && info.spoolman_id <= 0;
++        const bool known = std::find(firmware_types_with_temp_.begin(),
++                                     firmware_types_with_temp_.end(),
++                                     type) != firmware_types_with_temp_.end();
++        identity.nozzle_temp =
++            type.empty() || (generic && known) ? 0 : info.nozzle_print_temp();
++    }
++    // A slot resting on the default gray states no color: cleared if it had one,
++    // else left as the firmware has it.
++    std::optional<std::string> color_hex;
++    if (helix::ams::is_declarable_color(info.color_rgb)) {
++        color_hex = fmt::format("{:06X}", info.color_rgb & 0xFFFFFFu);
++    } else if (helix::ams::is_declarable_color(before.color_rgb)) {
++        color_hex = std::string();
++    }
++    return material_source_.edit_gcode(slot_index, type, color_hex,
++                                       helix::lane_writer::slot_identity_params(identity));
++}
++
+ AmsError AmsBackendToolChanger::apply_user_edit(int slot_index, const SlotInfo& info) {
+     std::string physical_tool_name;
+     std::vector<ToolAssignment> assign_plan;
+@@ -3213,6 +3352,9 @@ AmsError AmsBackendToolChanger::apply_user_edit(int slot_index, const SlotInfo&
+     std::string firmware_type;
+     bool remap_refused = false;
+     bool firmware_holds_identity = false;
++    // The whole edit, for a firmware that takes it in one command.
++    bool whole_edit = false;
++    std::string edit_line;
+     {
+         std::lock_guard<std::mutex> lock(mutex_);
+ 
+@@ -3221,11 +3363,26 @@ AmsError AmsBackendToolChanger::apply_user_edit(int slot_index, const SlotInfo&
+             return slot_valid;
+         }
+         firmware_holds_identity = firmware_holds_identity_locked();
++        whole_edit = material_source_.edit_gcode != nullptr;
++        if (whole_edit) {
++            if (!firmware_holds_identity) {
++                spdlog::info("{} slot {} edit refused: the firmware's materials are not read yet",
++                             backend_log_tag(), slot_index);
++                return AmsError(AmsResult::BUSY, "apply_user_edit: materials not read yet",
++                                lv_tr("Still reading the printer's lane records"),
++                                lv_tr("Try again in a moment."));
++            }
++            firmware_type = material_source_.type_for(info.material);
++            if (firmware_type.empty() && !info.material.empty()) {
++                return AmsErrorHelper::material_not_sendable(info.material, /*rest_saved=*/false,
++                                                             /*one_word=*/true);
++            }
++        }
+ 
+         // Decide the firmware write from the current slot reading. Only the
+         // decision inputs are taken here: the material check below has to run
+         // before anything is written, and it cannot run under mutex_.
+-        if (!system_info_.units.empty() &&
++        if (!whole_edit && !system_info_.units.empty() &&
+             slot_index < static_cast<int>(system_info_.units[0].slots.size())) {
+             const auto& slot = system_info_.units[0].slots[slot_index];
+             firmware_edit = firmware_holds_identity_locked() &&
+@@ -3258,6 +3415,7 @@ AmsError AmsBackendToolChanger::apply_user_edit(int slot_index, const SlotInfo&
+             slot_index < static_cast<int>(system_info_.units[0].slots.size())) {
+             auto& slot = system_info_.units[0].slots[slot_index];
+             const int old_mapped_tool = slot.mapped_tool;
++            const SlotInfo before = slot;
+             slot.assign_filament_fields(info);
+ 
+             // Tool mapping change: persist via ASSIGN_TOOL outside the lock.
+@@ -3288,6 +3446,11 @@ AmsError AmsBackendToolChanger::apply_user_edit(int slot_index, const SlotInfo&
+             } else {
+                 persist_user_record_locked(slot_index, info);
+             }
++            if (whole_edit) {
++                slot.material = firmware_type;
++                edit_line = material_edit_gcode_locked(slot_index, before, info, firmware_type);
++                type_awaiting_echo_[slot_index] = firmware_type;
++            }
+         }
+     }
+ 
+@@ -3328,6 +3491,20 @@ AmsError AmsBackendToolChanger::apply_user_edit(int slot_index, const SlotInfo&
+         }
+     }
+ 
++    if (!edit_line.empty()) {
++        restate_pending_as_stored(slot_index, std::nullopt, firmware_type);
++        AmsError sent = execute_gcode(edit_line);
++        if (!sent.success()) {
++            {
++                std::lock_guard<std::mutex> lock(mutex_);
++                type_awaiting_echo_.erase(slot_index);
++            }
++            // As above: our own notes are saved, the firmware's half is not.
++            sent.partially_applied = true;
++            return sent;
++        }
++    }
++
+     if (remap_refused) {
+         AmsError refused = AmsErrorHelper::not_supported("Tool remapping");
+         refused.partially_applied = true;
+diff --git a/src/printer/firmware_lane_writer.cpp b/src/printer/firmware_lane_writer.cpp
+index bfe1806..78dea13 100644
+--- a/src/printer/firmware_lane_writer.cpp
++++ b/src/printer/firmware_lane_writer.cpp
+@@ -24,7 +24,8 @@ struct Provider {
+     const char* name;
+     /// Status object carrying the version, listed in objects/list.
+     const char* object;
+-    /// Key of that object holding the version, a "major.minor" string.
++    /// Key of that object holding the version, a "major.minor" string. Null for
++    /// a firmware whose every version with the object writes the records.
+     const char* version_key;
+     /// Version constraint (helix::version) from which the firmware writes the
+     /// records and its edit command takes the whole identity.
+@@ -43,10 +44,11 @@ struct Provider {
+     /// the whole command refused.
+     int nozzle_temp_min;
+     int nozzle_temp_max;
+-    /// Status object and its per-slot dict (keyed "1".."n") stating each
+-    /// slot's identity, null for an unset field.
++    /// Status object and its per-slot dict (keyed by number, the first slot's
++    /// being first_slot) stating each slot's identity, null for an unset field.
+     const char* identity_object;
+     const char* identity_slots_key;
++    int first_slot;
+     /// That slot dict's key for each identity field.
+     const char* spool_id_key;
+     const char* vendor_key;
+@@ -61,15 +63,23 @@ struct Provider {
+ // printer.ifs_materials. Older versions take type, color and temperature only,
+ // and HelixScreen stays the lane_data writer there. A value holding `'` or `%`
+ // gets the command refused; TEMP= takes 150-350, empty clearing it.
++//
++// Kiln OS on a tool changer keeps each tool's material the same way
++// ([kiln_materials]): KILN_SET_MATERIAL takes the same fields and
++// printer.kiln_materials states them, tools counted from 0. kiln_lanes has
++// written lane_data from it as long as the object exists.
+ constexpr Provider kProviders[] = {
+-    {"Kiln OS", "ad5x_plugins", "api_version", ">=1.12", "'%",          "SPOOL_ID", "VENDOR",
+-     "NAME",    "FILAMENT_ID",  "BED_TEMP",    "TEMP",   150,           350,        "ifs_materials",
+-     "slots",   "spool_id",     "vendor",      "name",   "filament_id", "bed_temp"},
++    {"Kiln OS", "ad5x_plugins", "api_version", ">=1.12",   "'%",   "SPOOL_ID",    "VENDOR",
++     "NAME",    "FILAMENT_ID",  "BED_TEMP",    "TEMP",     150,    350,           "ifs_materials",
++     "slots",   1,              "spool_id",    "vendor",   "name", "filament_id", "bed_temp"},
++    {"Kiln OS", "kiln_materials", nullptr,     nullptr,    "'%",   "SPOOL_ID",    "VENDOR",
++     "NAME",    "FILAMENT_ID",  "BED_TEMP",    "TEMP",     150,    350,           "kiln_materials",
++     "tools",   0,              "spool_id",    "vendor",   "name", "filament_id", "bed_temp"},
+ };
+ 
+-/// The row whose edit command a slot edit is sent through. One row today; a
+-/// second firmware with its own spelling picks its row the way the status
+-/// reading does.
++/// The row whose edit command a slot edit is sent through. Both rows spell the
++/// identity the same; a firmware with its own spelling picks its row the way
++/// the status reading does.
+ const Provider& edit_provider() {
+     return kProviders[0];
+ }
+@@ -131,6 +141,9 @@ std::optional<bool> firmware_writes_lane_records(const nlohmann::json& status) {
+         if (obj == nullptr) {
+             continue;
+         }
++        if (p.version_key == nullptr) {
++            return true;
++        }
+         const auto version = json_util::read_field<std::string>(*obj, p.version_key);
+         if (!version) {
+             continue;
+@@ -142,32 +155,33 @@ std::optional<bool> firmware_writes_lane_records(const nlohmann::json& status) {
+ 
+ std::map<int, SlotIdentity> slot_identities(const nlohmann::json& status) {
+     std::map<int, SlotIdentity> out;
+-    const Provider& p = edit_provider();
+-    const nlohmann::json* slots =
+-        json_util::find_path(status, p.identity_object, p.identity_slots_key);
+-    if (slots == nullptr || !slots->is_object()) {
+-        return out;
+-    }
+-    for (auto it = slots->begin(); it != slots->end(); ++it) {
+-        const auto number = text_io::parse_leading<int>(it.key());
+-        const nlohmann::json& slot = it.value();
+-        if (!number || *number < 1 || !slot.is_object()) {
++    for (const Provider& p : kProviders) {
++        const nlohmann::json* slots =
++            json_util::find_path(status, p.identity_object, p.identity_slots_key);
++        if (slots == nullptr || !slots->is_object()) {
+             continue;
+         }
+-        // A slot stating none of the fields is a firmware that does not keep them.
+-        const char* const keys[] = {p.spool_id_key, p.vendor_key, p.name_key, p.filament_id_key,
+-                                    p.bed_temp_key};
+-        if (std::none_of(std::begin(keys), std::end(keys),
+-                         [&slot](const char* key) { return slot.contains(key); })) {
+-            continue;
++        for (auto it = slots->begin(); it != slots->end(); ++it) {
++            const auto number = text_io::parse_leading<int>(it.key());
++            const nlohmann::json& slot = it.value();
++            if (!number || *number < p.first_slot || !slot.is_object()) {
++                continue;
++            }
++            // A slot stating none of the fields is a firmware that does not keep them.
++            const char* const keys[] = {p.spool_id_key, p.vendor_key, p.name_key,
++                                        p.filament_id_key, p.bed_temp_key};
++            if (std::none_of(std::begin(keys), std::end(keys),
++                             [&slot](const char* key) { return slot.contains(key); })) {
++                continue;
++            }
++            SlotIdentity id;
++            id.spool_id = std::max(json_util::safe_int(slot, p.spool_id_key), 0);
++            id.vendor = json_util::safe_string(slot, p.vendor_key);
++            id.name = json_util::safe_string(slot, p.name_key);
++            id.filament_id = json_util::safe_string(slot, p.filament_id_key);
++            id.bed_temp = std::max(json_util::safe_int(slot, p.bed_temp_key), 0);
++            out.emplace(*number - p.first_slot, std::move(id));
+         }
+-        SlotIdentity id;
+-        id.spool_id = std::max(json_util::safe_int(slot, p.spool_id_key), 0);
+-        id.vendor = json_util::safe_string(slot, p.vendor_key);
+-        id.name = json_util::safe_string(slot, p.name_key);
+-        id.filament_id = json_util::safe_string(slot, p.filament_id_key);
+-        id.bed_temp = std::max(json_util::safe_int(slot, p.bed_temp_key), 0);
+-        out.emplace(*number - 1, std::move(id));
+     }
+     return out;
+ }
+diff --git a/src/printer/toolchanger_addon.cpp b/src/printer/toolchanger_addon.cpp
+index aaca135..17ac90d 100644
+--- a/src/printer/toolchanger_addon.cpp
++++ b/src/printer/toolchanger_addon.cpp
+@@ -410,6 +410,76 @@ std::string kiln_c5_unselect_gcode(const PrinterDiscovery& /*hw*/) {
+ }
+ #endif
+ 
++// Kiln's [kiln_materials] keeps each tool's filament, on any tool changer it
++// runs on, so it is looked for by its object and not by the changer's row.
++// KILN_SET_MATERIAL takes one-word types of up to 16 characters and bare hex
++// colors; an absent parameter keeps the value, an empty one clears it.
++
++constexpr const char* kKilnMaterialsObject = "kiln_materials";
++constexpr size_t kKilnTypeMax = 16;
++
++std::string kiln_material_type(const std::string& material) {
++    std::string type = helix::text_io::to_upper(material);
++    const size_t first = type.find_first_not_of(' ');
++    if (first == std::string::npos) {
++        return {};
++    }
++    type = type.substr(first, type.find_last_not_of(' ') - first + 1);
++    // Kiln's name for it, which carries its temperature
++    if (type == "SILK PLA" || type == "PLA SILK") {
++        return "SILK";
++    }
++    std::replace(type.begin(), type.end(), ' ', '-');
++    const bool takes = type.size() <= kKilnTypeMax &&
++                       std::all_of(type.begin(), type.end(), [](char c) {
++                           return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' ||
++                                  c == '_' || c == '.' || c == '-';
++                       });
++    return takes ? type : std::string();
++}
++
++std::string kiln_material_edit(int slot_index, const std::string& type,
++                               const std::optional<std::string>& color_hex,
++                               const std::string& identity_params) {
++    std::string line = fmt::format("KILN_SET_MATERIAL T={} TYPE={}", slot_index, type);
++    if (color_hex) {
++        line += " COLOR=" + *color_hex;
++    }
++    return line + identity_params;
++}
++
++std::optional<MaterialReading> read_kiln_materials(const nlohmann::json& status,
++                                                   const nlohmann::json& obj, int max_slots) {
++    MaterialReading r;
++    if (const auto* tools = helix::json_util::find_object(obj, "tools")) {
++        std::vector<std::optional<SlotMaterial>> slots(
++            static_cast<size_t>(std::max(max_slots, 0)));
++        for (const auto& [slot, identity] : helix::lane_writer::slot_identities(status)) {
++            if (slot < 0 || slot >= max_slots) {
++                continue;
++            }
++            const auto& tool = (*tools)[std::to_string(slot)];
++            SlotMaterial m;
++            m.material = helix::json_util::safe_string(tool, "type");
++            m.rgb = parse_hex_color(helix::json_util::safe_string(tool, "color"));
++            m.identity = identity;
++            slots[static_cast<size_t>(slot)] = std::move(m);
++        }
++        r.slots = std::move(slots);
++    }
++    if (const auto* temps = helix::json_util::find_object(obj, "temperatures")) {
++        std::vector<std::string> types;
++        for (const auto& [type, temp] : temps->items()) {
++            types.push_back(helix::text_io::to_upper(type));
++        }
++        r.types_with_temp = std::move(types);
++    }
++    if (!r.slots && !r.types_with_temp) {
++        return std::nullopt;
++    }
++    return r;
++}
++
+ const std::vector<Provider>& providers() {
+     static const std::vector<Provider> table = {
+         // T<n> and DROP_TOOL swap tools on every MedusaHC, with or without
+@@ -1092,7 +1162,12 @@ std::vector<std::string> feeder_macro_candidates(const PrinterDiscovery& hw) {
+ 
+ std::vector<std::string> required_status_objects(const PrinterDiscovery& hw) {
+     const Provider* p = match(hw);
+-    return p && p->status_objects ? p->status_objects(hw) : std::vector<std::string>{};
++    std::vector<std::string> objects =
++        p && p->status_objects ? p->status_objects(hw) : std::vector<std::string>{};
++    if (printer_has_object(hw, kKilnMaterialsObject)) {
++        objects.emplace_back(kKilnMaterialsObject);
++    }
++    return objects;
+ }
+ 
+ ToolFeed resolve_tool_feed(const PrinterDiscovery& hw) {
+@@ -1128,6 +1203,14 @@ bool feeds_through_mount(const PrinterDiscovery& hw) {
+ }
+ 
+ MaterialSource resolve_material_source(const PrinterDiscovery& hw) {
++    if (printer_has_object(hw, kKilnMaterialsObject)) {
++        MaterialSource kiln;
++        kiln.present = true;
++        kiln.provider_name = "Kiln OS";
++        kiln.edit_gcode = kiln_material_edit;
++        kiln.type_for = kiln_material_type;
++        return kiln;
++    }
+     const Provider* p = match(hw);
+     if (!p || !p->material_write_gcode) {
+         return {};
+@@ -1143,6 +1226,9 @@ std::optional<MaterialReading> read_materials(const nlohmann::json& status, int
+     if (!status.is_object()) {
+         return std::nullopt;
+     }
++    if (const auto* kiln = helix::json_util::find_object(status, kKilnMaterialsObject)) {
++        return read_kiln_materials(status, *kiln, max_slots);
++    }
+     auto* it = helix::json_util::find_object(status, kZmodColorObject);
+     if (it == nullptr) {
+         return std::nullopt;
+diff --git a/tests/unit/test_debug_bundle_no_secrets.cpp b/tests/unit/test_debug_bundle_no_secrets.cpp
+index 2ad1ab1..9f8272b 100644
+--- a/tests/unit/test_debug_bundle_no_secrets.cpp
++++ b/tests/unit/test_debug_bundle_no_secrets.cpp
+@@ -113,8 +113,8 @@ TEST_CASE("Bundled DB namespaces stay an allowlist of filament overrides",
+           "[debug-bundle][security]") {
+     const auto namespaces = helix::DebugBundleCollector::filament_override_namespaces();
+ 
+-    SECTION("it carries the four override stores and nothing else") {
+-        REQUIRE(namespaces.size() == 4);
++    SECTION("it carries the five override stores and nothing else") {
++        REQUIRE(namespaces.size() == 5);
+         CHECK(std::find(namespaces.begin(), namespaces.end(), "lane_data") != namespaces.end());
+         CHECK(std::find(namespaces.begin(), namespaces.end(), "helix-screen-afc-overrides") !=
+               namespaces.end());
+@@ -122,6 +122,8 @@ TEST_CASE("Bundled DB namespaces stay an allowlist of filament overrides",
+               namespaces.end());
+         CHECK(std::find(namespaces.begin(), namespaces.end(), "helix-screen-ifs-overrides") !=
+               namespaces.end());
++        CHECK(std::find(namespaces.begin(), namespaces.end(),
++                        "helix-screen-toolchanger-overrides") != namespaces.end());
+     }
+ 
+     SECTION("no credential-bearing or bulk namespace is ever listed") {
+diff --git a/tests/unit/test_toolchanger_kiln_materials.cpp b/tests/unit/test_toolchanger_kiln_materials.cpp
+new file mode 100644
+index 0000000..c339cd0
+--- /dev/null
++++ b/tests/unit/test_toolchanger_kiln_materials.cpp
+@@ -0,0 +1,310 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//
++// Kiln's [kiln_materials] on a tool changer: a tool's filament is stored with
++// KILN_SET_MATERIAL and read back from printer.kiln_materials.
++
++#include "../test_helpers/mock_printer.h"
++#include "../test_helpers/toolchanger_test_helper.h"
++#include "../ui_test_utils.h"
++#include "firmware_lane_writer.h"
++#include "lane_source_store.h"
++#include "printer_discovery.h"
++#include "test_helpers/registered_backend.h"
++#include "test_helpers/toolchanger_test_access.h"
++#include "toolchanger_addon.h"
++
++#include <algorithm>
++#include <string>
++
++#include "../catch_amalgamated.hpp"
++#include "hv/json.hpp"
++
++using json = nlohmann::json;
++using namespace helix;
++using helix::test::ToolChangerHelper;
++
++namespace {
++
++PrinterDiscovery kiln_c5_discovery(bool materials) {
++    json objects = json::array({"creator5_toolchange", "kiln_tools", "toolchanger", "tool T0",
++                                "tool T1", "tool T2", "tool T3", "extruder", "extruder1",
++                                "extruder2", "extruder3", "heater_bed", "toolhead"});
++    if (materials) {
++        objects.push_back("kiln_materials");
++    }
++    PrinterDiscovery hw;
++    hw.parse_objects(objects);
++    return hw;
++}
++
++json unset_tool() {
++    return json{{"type", nullptr},     {"color", nullptr}, {"temp", nullptr},
++                {"spool_id", nullptr}, {"vendor", nullptr}, {"name", nullptr},
++                {"filament_id", nullptr}, {"bed_temp", nullptr}};
++}
++
++json tool(const char* type, const char* color) {
++    json t = unset_tool();
++    t["type"] = type;
++    t["color"] = color;
++    t["temp"] = 220.0;
++    return t;
++}
++
++json frame(const json& t0, const json& t1) {
++    return json{{"kiln_materials",
++                 {{"available", true},
++                  {"tool_count", 4},
++                  {"tools", {{"0", t0}, {"1", t1}, {"2", unset_tool()}, {"3", unset_tool()}}},
++                  {"temperatures", {{"PLA", 220.0}, {"SILK", 230.0}, {"PETG", 250.0}}}}}};
++}
++
++void wire(ToolChangerHelper& tc, bool materials = true) {
++    const auto hw = kiln_c5_discovery(materials);
++    tc.set_tool_commands(toolchanger_addon::resolve_tool_commands(hw));
++    tc.set_material_source(toolchanger_addon::resolve_material_source(hw));
++}
++
++SlotInfo slot(const ToolChangerHelper& tc, int n) {
++    return tc.get_system_info().units[0].slots[static_cast<size_t>(n)];
++}
++
++int material_sends(const ToolChangerHelper& tc) {
++    return static_cast<int>(
++        std::count_if(tc.sent().begin(), tc.sent().end(), [](const std::string& g) {
++            return g.find("SET_MATERIAL") != std::string::npos;
++        }));
++}
++
++struct Rig {
++    helix::test::RegisteredBackend<ToolChangerHelper> reg;
++    ToolChangerHelper& tc;
++    explicit Rig(bool materials = true) : reg(4), tc(*reg) {
++        helix::ams::reset_lane_sources();
++        wire(tc, materials);
++    }
++};
++
++} // namespace
++
++TEST_CASE("Kiln's material store is found by its object", "[toolchanger][kiln_materials]") {
++    const auto with = kiln_c5_discovery(true);
++    CHECK(toolchanger_addon::resolve_material_source(with).present);
++    CHECK(toolchanger_addon::required_status_objects(with) ==
++          std::vector<std::string>{"kiln_materials"});
++
++    const auto without = kiln_c5_discovery(false);
++    CHECK_FALSE(toolchanger_addon::resolve_material_source(without).present);
++    CHECK(toolchanger_addon::required_status_objects(without).empty());
++}
++
++TEST_CASE("A tool shows what Kiln states about it", "[toolchanger][kiln_materials]") {
++    Rig rig;
++    json t1 = tool("PETG", "#0ACC38");
++    t1["vendor"] = "Polymaker";
++    t1["name"] = "PolyLite";
++    t1["spool_id"] = 7;
++    t1["bed_temp"] = 80;
++    rig.tc.feed(frame(tool("PLA", "#FFFFFF"), t1));
++
++    CHECK(slot(rig.tc, 0).material == "PLA");
++    CHECK(slot(rig.tc, 0).color_rgb == 0xFFFFFF);
++    const SlotInfo one = slot(rig.tc, 1);
++    CHECK(one.material == "PETG");
++    CHECK(one.color_rgb == 0x0ACC38);
++    CHECK(one.brand == "Polymaker");
++    CHECK(one.spool_name == "PolyLite");
++    CHECK(one.spoolman_id == 7);
++    CHECK(one.bed_temp == 80);
++    CHECK(slot(rig.tc, 2).material.empty());
++    CHECK(slot(rig.tc, 2).color_rgb == kAmsDefaultSlotColor);
++    // Any type goes: the picker is not narrowed to a list
++    CHECK_FALSE(rig.tc.get_supported_materials().has_value());
++
++    SECTION("a tool cleared at the printer shows empty") {
++        rig.tc.feed(frame(tool("PLA", "#FFFFFF"), unset_tool()));
++        const SlotInfo cleared = slot(rig.tc, 1);
++        CHECK(cleared.material.empty());
++        CHECK(cleared.color_rgb == kAmsDefaultSlotColor);
++        CHECK(cleared.brand.empty());
++        CHECK(cleared.spoolman_id == 0);
++    }
++    SECTION("a frame without the tools changes nothing") {
++        rig.tc.feed(json{{"kiln_materials", {{"mounted", nullptr}}}});
++        CHECK(slot(rig.tc, 1).material == "PETG");
++    }
++}
++
++TEST_CASE("An edit goes out as KILN_SET_MATERIAL and is read back",
++          "[toolchanger][kiln_materials]") {
++    Rig rig;
++    rig.tc.feed(frame(tool("PLA", "#FFFFFF"), unset_tool()));
++
++    const SlotInfo before = slot(rig.tc, 1);
++    SlotInfo info = before;
++    info.material = "PETG";
++    info.color_rgb = 0x7EC8E3;
++    REQUIRE(rig.tc.commit_user_edit(1, before, info).success());
++    REQUIRE(material_sends(rig.tc) == 1);
++    CHECK(rig.tc.sent().back() ==
++          "KILN_SET_MATERIAL T=1 TYPE=PETG COLOR=7EC8E3 SPOOL_ID= VENDOR= NAME= FILAMENT_ID= "
++          "BED_TEMP= TEMP=");
++    // Shown at once, kept through a frame from before it, and then Kiln's own
++    CHECK(slot(rig.tc, 1).material == "PETG");
++    rig.tc.feed(frame(tool("PLA", "#FFFFFF"), unset_tool()));
++    CHECK(slot(rig.tc, 1).material == "PETG");
++    rig.tc.feed(frame(tool("PLA", "#FFFFFF"), tool("PETG", "#7EC8E3")));
++    CHECK(slot(rig.tc, 1).material == "PETG");
++    CHECK(slot(rig.tc, 1).color_rgb == 0x7EC8E3);
++    CHECK_FALSE(helix::ams::lane_sources(rig.tc.lane_id(1)).pending.has_value());
++}
++
++TEST_CASE("An edit carries the spool's details and temperatures", "[toolchanger][kiln_materials]") {
++    Rig rig;
++    rig.tc.feed(frame(tool("PLA", "#FFFFFF"), unset_tool()));
++    const SlotInfo before = slot(rig.tc, 0);
++    SlotInfo info = before;
++    info.brand = "Bob's";
++    info.spool_name = "Deep \"Blue\"\nM112";
++    info.spoolman_id = 42;
++    info.material = "ASA";
++    info.nozzle_temp_min = 240;
++    info.nozzle_temp_max = 260;
++    info.nozzle_temp_recommended = 255;
++    info.bed_temp = 100;
++    REQUIRE(rig.tc.commit_user_edit(0, before, info).success());
++    const std::string line = rig.tc.sent().back();
++    CHECK(line.rfind("KILN_SET_MATERIAL T=0 TYPE=ASA COLOR=FFFFFF SPOOL_ID=42 VENDOR=\"Bobs\" "
++                     "NAME=\"Deep BlueM112\" ",
++                     0) == 0);
++    CHECK(line.find(" BED_TEMP=100 TEMP=255") != std::string::npos);
++    CHECK(line.find('\n') == std::string::npos);
++}
++
++TEST_CASE("A type Kiln has no temperature for carries one", "[toolchanger][kiln_materials]") {
++    Rig rig;
++    rig.tc.feed(frame(tool("PLA", "#FFFFFF"), unset_tool()));
++    const SlotInfo before = slot(rig.tc, 0);
++    SlotInfo info = before;
++    info.nozzle_temp_min = 240;
++    info.nozzle_temp_max = 260;
++    SECTION("unknown: the material's own") {
++        info.material = "ASA";
++        REQUIRE(rig.tc.commit_user_edit(0, before, info).success());
++        CHECK(rig.tc.sent().back().find(" TEMP=250") != std::string::npos);
++    }
++    SECTION("known: Kiln's") {
++        info.material = "PETG";
++        REQUIRE(rig.tc.commit_user_edit(0, before, info).success());
++        const std::string line = rig.tc.sent().back();
++        CHECK(line.substr(line.size() - 6) == " TEMP=");
++    }
++}
++
++TEST_CASE("A material name that is no single word is mapped or refused",
++          "[toolchanger][kiln_materials]") {
++    Rig rig;
++    rig.tc.feed(frame(tool("PLA", "#FFFFFF"), unset_tool()));
++    const SlotInfo before = slot(rig.tc, 0);
++    SlotInfo info = before;
++    SECTION("mapped") {
++        const auto [name, type] = GENERATE(table<std::string, std::string>(
++            {{"Silk PLA", "SILK"}, {"PLA+", "PLA+"}, {"Wood PLA", "WOOD-PLA"}}));
++        info.material = name;
++        REQUIRE(rig.tc.commit_user_edit(0, before, info).success());
++        CHECK(rig.tc.sent().back().rfind("KILN_SET_MATERIAL T=0 TYPE=" + type + " COLOR=", 0) ==
++              0);
++    }
++    SECTION("refused") {
++        info.material = GENERATE("PLA;M112", "PLA\nM112", "PLA\"", "A'B", "PLA=1",
++                                 "ALONGERNAMETHAN16");
++        const auto err = rig.tc.commit_user_edit(0, before, info);
++        CHECK_FALSE(err.success());
++        CHECK_FALSE(err.partially_applied);
++        CHECK(material_sends(rig.tc) == 0);
++        CHECK(slot(rig.tc, 0).material == "PLA");
++    }
++}
++
++TEST_CASE("Clearing a tool clears it in Kiln", "[toolchanger][kiln_materials]") {
++    Rig rig;
++    rig.tc.feed(frame(tool("PLA", "#FF0000"), unset_tool()));
++    const SlotInfo before = slot(rig.tc, 0);
++    SlotInfo info = before;
++    info.material.clear();
++    info.color_rgb = kAmsDefaultSlotColor;
++    REQUIRE(rig.tc.commit_user_edit(0, before, info).success());
++    CHECK(rig.tc.sent().back() == "KILN_SET_MATERIAL T=0 TYPE= COLOR= SPOOL_ID= VENDOR= NAME= "
++                                  "FILAMENT_ID= BED_TEMP= TEMP=");
++}
++
++TEST_CASE("An edit before Kiln's materials are read is refused", "[toolchanger][kiln_materials]") {
++    Rig rig;
++    const SlotInfo before = slot(rig.tc, 0);
++    SlotInfo info = before;
++    info.material = "PLA";
++    const auto err = rig.tc.commit_user_edit(0, before, info);
++    CHECK(err.result == AmsResult::BUSY);
++    CHECK(material_sends(rig.tc) == 0);
++}
++
++TEST_CASE("Another type set at the printer drops the last filament's notes",
++          "[toolchanger][kiln_materials]") {
++    Rig rig;
++    rig.tc.feed(frame(tool("PLA", "#FFFFFF"), unset_tool()));
++    const SlotInfo before = slot(rig.tc, 0);
++    SlotInfo info = before;
++    info.material = "PETG";
++    info.brand = "Bob's";
++    REQUIRE(rig.tc.commit_user_edit(0, before, info).success());
++    json echo = tool("PETG", "#FFFFFF");
++    echo["vendor"] = "Bobs";
++    rig.tc.feed(frame(echo, unset_tool()));
++    // Our own edit's echo: the notes stay, the brand as it was typed
++    REQUIRE(ToolChangerTestAccess::get_override(rig.tc, 0).has_value());
++    CHECK(slot(rig.tc, 0).brand == "Bob's");
++
++    rig.tc.feed(frame(tool("ABS", "#FFFFFF"), unset_tool()));
++    CHECK_FALSE(ToolChangerTestAccess::get_override(rig.tc, 0).has_value());
++    CHECK(slot(rig.tc, 0).material == "ABS");
++    CHECK(slot(rig.tc, 0).brand.empty());
++}
++
++TEST_CASE("Without kiln_materials an edit sends nothing", "[toolchanger][kiln_materials]") {
++    Rig rig(/*materials=*/false);
++    rig.tc.feed(frame(tool("PLA", "#FFFFFF"), unset_tool()));
++    CHECK(slot(rig.tc, 0).material.empty());
++    const SlotInfo before = slot(rig.tc, 0);
++    SlotInfo info = before;
++    info.material = "PETG";
++    REQUIRE(rig.tc.commit_user_edit(0, before, info).success());
++    CHECK(material_sends(rig.tc) == 0);
++    CHECK(slot(rig.tc, 0).material == "PETG");
++}
++
++TEST_CASE("lane_writer reads the tools' identities from kiln_materials",
++          "[lane_writer][kiln_materials]") {
++    json t0 = tool("PLA", "#FFFFFF");
++    t0["spool_id"] = 3;
++    const auto status = frame(t0, unset_tool());
++    const auto ids = helix::lane_writer::slot_identities(status);
++    REQUIRE(ids.size() == 4);
++    CHECK(ids.at(0).spool_id == 3);
++    CHECK(ids.at(1).spool_id == 0);
++    CHECK(helix::lane_writer::firmware_writes_lane_records(status) == true);
++}
++
++TEST_CASE("With kiln_materials our own notes stay out of lane_data",
++          "[toolchanger][kiln_materials][lane_writer]") {
++    const bool materials = GENERATE(true, false);
++    MockPrinter printer;
++    AmsBackendToolChanger backend(&printer.api, nullptr);
++    backend.set_discovered_tools({"T0", "T1", "T2", "T3"});
++    backend.set_material_source(
++        toolchanger_addon::resolve_material_source(kiln_c5_discovery(materials)));
++    ToolChangerTestAccess::call_on_started(backend);
++    for (int i = 0; i < 4; ++i) {
++        ui::UpdateQueue::instance().drain();
++    }
++    CHECK(backend.lane_records_private() == materials);
++}
