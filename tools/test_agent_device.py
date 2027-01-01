@@ -32,7 +32,8 @@ def script(path, text):
     os.chmod(path, 0o755)
 
 
-def agent(request, text="", state="standby", uptime="1000"):
+def agent(request, text="", state="standby", uptime="1000",
+          klippy="ready", flash=None):
     """One round with this request waiting: the answer, and what ran"""
     with tempfile.TemporaryDirectory() as t:
         inbox = os.path.join(t, "data", "ad5x", "kiln-update")
@@ -52,7 +53,7 @@ def agent(request, text="", state="standby", uptime="1000"):
                '*) exec /usr/bin/cut "$@" ;;\nesac\n' % (uptime,))
         script(os.path.join(t, "bin", "wget"), 'case "$*" in\n'
                '*print_stats*) echo \'{"state": "%s"}\' ;;\n'
-               '*) echo \'{"klippy_state": "ready"}\' ;;\nesac\n' % (state,))
+               '*) echo \'{"klippy_state": "%s"}\' ;;\nesac\n' % (state, klippy))
         script(os.path.join(t, "init.d", "S61klipper"),
                'echo "klipper $1" >> %s/ran\n' % (t,))
         lib = os.path.join(t, "lib")
@@ -60,6 +61,11 @@ def agent(request, text="", state="standby", uptime="1000"):
         for name in ("printer.sh", "apps.sh"):
             os.symlink(os.path.join(PKG, "kiln-system", "lib", name),
                        os.path.join(lib, name))
+        pids = [os.path.join(t, n) for n in ("t1.pid", "adxl.pid")]
+        for path, pid in zip(pids, flash or ()):
+            if pid is not None:
+                with open(path, "w") as f:
+                    f.write("%s\n" % (pid,))
         with open(os.path.join(inbox, request), "w") as f:
             f.write(text)
         env = dict(os.environ, PATH=os.path.join(t, "bin") + ":"
@@ -68,6 +74,7 @@ def agent(request, text="", state="standby", uptime="1000"):
                    AD5X_INITD=os.path.join(t, "init.d"),
                    AD5X_POWEROFF_MARK=os.path.join(t, "off"),
                    KILN_DEVICE_JSON=os.path.join(t, "device.json"),
+                   KILN_FLASH_PIDS=" ".join(pids),
                    KILN_DEVICE_DIR=os.path.join(t, "dev"))
         r = subprocess.run(["sh", AGENT, "once"], env=env,
                            capture_output=True, text=True, timeout=60)
@@ -89,6 +96,20 @@ check("Shutdown: answered and done (%s; %s)" % (said, ran),
 said, ran, left = agent("reboot", state="printing")
 check("Reboot while a print runs: refused (%s)" % (said,),
       "print is running" in said and not ran and not left)
+for what, text in (("reboot", ""), ("shutdown", ""),
+                   ("service", "restart klipper\n")):
+    for flash in ((os.getpid(), None), (None, os.getpid())):
+        said, ran, left = agent(what, text, klippy="disconnected",
+                                flash=flash)
+        check("%s while a board is written, Klipper stopped: refused (%s)"
+              % (what, said), "being written" in said and not ran)
+said, ran, left = agent("reboot", klippy="disconnected",
+                        flash=(99999999, ""))
+check("Reboot with markers left by a write that ended: done (%s)" % (said,),
+      said == "rebooting" and ran == ["reboot"])
+said, ran, left = agent("reboot", uptime="470")
+check("Reboot 470 s after the start: refused (%s)" % (said,),
+      "start-up has not finished" in said and not ran)
 said, ran, left = agent("reboot", uptime="60")
 check("Reboot right after the start: refused, an update may not be confirmed"
       " yet (%s)" % (said,), "start-up has not finished" in said and not ran)
