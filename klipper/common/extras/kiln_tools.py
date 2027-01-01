@@ -93,8 +93,9 @@ import logging
 DEVICE_FILE = "/etc/kiln/device.json"
 # s an M104 to the tool in use, at the target it has, counts as the preheat
 # for its next turn (slicers preheat up to two minutes ahead)
-NEW_TEMP = 15.           # C under a parked tool's print temperature: still one
 PREHEAT_AHEAD = 120.
+# C under a parked tool's print temperature that an M104 is still one
+NEW_TEMP = 20.
 
 
 def device_params(path):
