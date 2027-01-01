@@ -66,6 +66,7 @@ case "$1" in
 start)
 	# via-recovery: the Creator 5's installer gave this system to a recovery
 	# OS that was in slot A already (c5-install.sh)
+	st=$(sed -n 's/^state=//p' $I/state 2>/dev/null)
 	if [ "$SLOT" = B ] && [ ! -f $I/recovery.squashfs ] &&
 	   { [ "$st" = flag-set ] || [ "$st" = via-recovery ]; } && start_done; then
 		state_done && sync
