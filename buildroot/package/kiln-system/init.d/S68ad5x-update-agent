@@ -229,10 +229,10 @@ say() {
 # S99ad5x-booted has pointed the boot flag back at this slot and made its
 # marker (lib/slot.sh, start_done); no slot (USB test mode): yes
 # Another printer without these slots (the device mode on a Neptune 4 Max, say):
-# its own start check confirms an update's first start within about 3 minutes,
+# its own start check confirms an update's first start, within 480 seconds at most,
 # and a reboot before that would bring the old system back. Not known here, so
 # the first DEVICE_START seconds count as not finished
-DEVICE_START=300
+DEVICE_START=480
 started_up() {
 	[ -z "$SLOT" ] || { start_done; return; }
 	[ -z "$KILN_AGENT_DEVICE" ] || [ "$(uptime_s)" -ge "$DEVICE_START" ]
@@ -292,8 +292,23 @@ klippy_state() {
 		sed -n 's/.*"klippy_state": *"\([a-z_]*\)".*/\1/p' | head -n 1
 }
 
-# busy WHAT: true (and the refusal in status) while a print may run
+# Boards being written in the background, with Klipper stopped (the FLSUN
+# printers: up to 17 minutes). Cut off there, a board may not start again
+FLASH_PIDS=${KILN_FLASH_PIDS:-/run/kiln-t1-mcu-flash.pid /run/kiln-adxl-flash.pid}
+flashing() {
+	local f
+	for f in $FLASH_PIDS; do pid_alive "$f" && return 0; done
+	return 1
+}
+
+# busy WHAT: true (and the refusal in status) while a print may run or a
+# board is being written
 busy() {
+	if flashing; then
+		log "$1 refused: a board is being written"
+		say "refused: a board's firmware is being written, this takes up to 17 minutes"
+		return 0
+	fi
 	ks=$(klippy_state)
 	case "$ks" in
 	'')
