@@ -20,10 +20,18 @@ Kiln per-printer split: the strings are in the shared catalog
 (shared/0174-kiln-sound-output-choice-strings.patch).
 
 ---
+---
+ include/ui_settings_sound.h            |  8 ++++++
+ src/application/web_setup_settings.cpp |  1 +
+ src/ui/settings/ui_settings_sound.cpp  | 59 ++++++++++++++++++++++++++++++++++++++++++++
+ ui_xml/settings_sound_overlay.xml      | 11 +++++++++
+ 4 files changed, 79 insertions(+)
+
 diff --git a/include/ui_settings_sound.h b/include/ui_settings_sound.h
+index 5585b0b..bbfb8d5 100644
 --- a/include/ui_settings_sound.h
 +++ b/include/ui_settings_sound.h
-@@ -69,6 +69,7 @@
+@@ -73,6 +73,7 @@ class SoundSettingsOverlay : public OverlayBase {
      void handle_printer_volume_commit(int value);
      void handle_printer_sound_selected(const std::string& event, int index);
      void handle_printer_sound_play(const std::string& event);
@@ -31,7 +39,7 @@ diff --git a/include/ui_settings_sound.h b/include/ui_settings_sound.h
  
    protected:
      void on_deactivating(DeactivateReason reason) override;
-@@ -94,6 +95,13 @@
+@@ -98,6 +99,13 @@ class SoundSettingsOverlay : public OverlayBase {
      helix::Subject printer_volume_text_subject_{};
      helix::Subject printer_sound_on_subjects_[kPrinterSoundEvents]{};
      char printer_volume_text_buf_[8] = "";
@@ -45,7 +53,20 @@ diff --git a/include/ui_settings_sound.h b/include/ui_settings_sound.h
  
      json printer_sounds_ = json::object();
      /// Sound files offered after "Off", in dropdown order
+diff --git a/src/application/web_setup_settings.cpp b/src/application/web_setup_settings.cpp
+index 86a67f6..cb1e26d 100644
+--- a/src/application/web_setup_settings.cpp
++++ b/src/application/web_setup_settings.cpp
+@@ -396,6 +396,7 @@ const std::vector<ExcludedRow> kExcluded = {
+      "Dev build on an unattended printer"},
+     // Kiln OS's own rows (patches 0007, 0049, 0074, 0108, 0125): set on the screen only
+     {"row_printer_sounds", kKilnScreen},
++    {"row_printer_sound_output", kKilnScreen}, // (patch 0174)
+     {"row_guide_level", "Kiln OS: what the screen explains about itself (patch 0156)"},
+     {"row_log_level", "Kiln OS: the screen's log level follows Klipper's log mode (patch 0049)"},
+     {"row_ad5x_log_mode", kKilnScreen},
 diff --git a/src/ui/settings/ui_settings_sound.cpp b/src/ui/settings/ui_settings_sound.cpp
+index 28799da..618daee 100644
 --- a/src/ui/settings/ui_settings_sound.cpp
 +++ b/src/ui/settings/ui_settings_sound.cpp
 @@ -6,6 +6,7 @@
@@ -56,7 +77,7 @@ diff --git a/src/ui/settings/ui_settings_sound.cpp b/src/ui/settings/ui_settings
  #include "ui_sound_preview_overlay.h"
  #include "core/update_queue.h"
  
-@@ -101,6 +102,17 @@
+@@ -103,6 +104,17 @@ std::string event_name(lv_event_t* e) {
      return s ? std::string(s) : std::string();
  }
  
@@ -74,7 +95,7 @@ diff --git a/src/ui/settings/ui_settings_sound.cpp b/src/ui/settings/ui_settings
  } // namespace
  
  std::string ad5x_sound_file_label(const std::string& file) {
-@@ -131,6 +143,12 @@
+@@ -133,6 +145,12 @@ void SoundSettingsOverlay::init_subjects() {
          UI_MANAGED_SUBJECT_INT(printer_volume_subject_, 70, "ad5x_sound_volume", subjects_);
          UI_MANAGED_SUBJECT_STRING(printer_volume_text_subject_, printer_volume_text_buf_, "",
                                    "ad5x_sound_volume_text", subjects_);
@@ -87,7 +108,7 @@ diff --git a/src/ui/settings/ui_settings_sound.cpp b/src/ui/settings/ui_settings
          // Per event: 1 when it plays a sound, which enables its play button
          for (size_t i = 0; i < kPrinterSoundEvents; ++i) {
              UI_MANAGED_SUBJECT_INT(printer_sound_on_subjects_[i], 0,
-@@ -185,6 +203,10 @@
+@@ -187,6 +205,10 @@ void SoundSettingsOverlay::register_callbacks() {
           }},
          {"on_ad5x_sound_play",
           [](lv_event_t* e) { get_sound_settings_overlay().handle_printer_sound_play(event_name(e)); }},
@@ -98,7 +119,7 @@ diff --git a/src/ui/settings/ui_settings_sound.cpp b/src/ui/settings/ui_settings
      });
  }
  
-@@ -448,6 +470,33 @@
+@@ -459,6 +481,33 @@ void SoundSettingsOverlay::apply_printer_sounds() {
          return;
      }
  
@@ -132,7 +153,7 @@ diff --git a/src/ui/settings/ui_settings_sound.cpp b/src/ui/settings/ui_settings
      lv_subject_set_int(&printer_sounds_enabled_subject_,
                         json_util::safe_bool(printer_sounds_, "enabled") ? 1 : 0);
  
-@@ -575,4 +624,14 @@
+@@ -586,4 +635,14 @@ void SoundSettingsOverlay::handle_printer_sound_play(const std::string& event) {
      send_printer_sounds(fmt::format("PLAY_SOUND EVENT={}", event), false);
  }
  
@@ -148,6 +169,7 @@ diff --git a/src/ui/settings/ui_settings_sound.cpp b/src/ui/settings/ui_settings
 +
  } // namespace helix::settings
 diff --git a/ui_xml/settings_sound_overlay.xml b/ui_xml/settings_sound_overlay.xml
+index 972d5eb..34238f6 100644
 --- a/ui_xml/settings_sound_overlay.xml
 +++ b/ui_xml/settings_sound_overlay.xml
 @@ -86,6 +86,17 @@
