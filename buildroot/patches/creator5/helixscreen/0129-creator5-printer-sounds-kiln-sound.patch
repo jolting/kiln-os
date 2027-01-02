@@ -1,57 +1,184 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Hunter Laux <hunterlaux@gmail.com>
 Date: Sat, 12 Dec 2026 16:00:00 -0700
-Subject: [PATCH] sound: the Creator 5's printer sounds are kiln_sound
+Subject: [PATCH] sound: the printer's sounds are kiln_sound or ad5x_sound
 
 Patch 0007's Printer Sounds section (Settings > Sound) follows the
 `ad5x_sound` Klipper object. The Creator 5's config has the same module
 under Kiln's name, [kiln_sound] (klipper/extras/kiln_sound.py,
 docs/devices.md "Kiln names"), and no `ad5x_sound`, so the section
-stayed hidden there. On the Creator 5 the status subscription and the
-section follow `kiln_sound`; its fields and commands (SOUND_SETUP,
-PLAY_SOUND) are the same.
+stayed hidden there. The status subscription and the section now follow
+whichever of the two the printer has; the fields and commands
+(SOUND_SETUP, PLAY_SOUND) are the same.
 
 HelixScreen's own UI sounds need nothing here: on the Creator 5 they go
 to the buzzer through patch 0007's PWM backend, as on the AD5X (the same
 pin and channel, PC12 = PWM 13; docs/sound.md).
 
 Upstream: not applicable (Kiln OS specific)
-
 ---
+ include/ui_settings_sound.h              |  4 ++++
+ src/api/moonraker_discovery_sequence.cpp | 12 ++++++------
+ src/ui/settings/ui_settings_sound.cpp    | 43 +++++++++++++++++++++++++++---------------
+ tests/unit/test_printer_sound_object.cpp | 13 +++++++++++++
+ 4 files changed, 51 insertions(+), 21 deletions(-)
 
+diff --git a/include/ui_settings_sound.h b/include/ui_settings_sound.h
+index aeb698a..5585b0b 100644
+--- a/include/ui_settings_sound.h
++++ b/include/ui_settings_sound.h
+@@ -32,6 +32,10 @@ namespace helix::settings {
+ /// Name of an AD5X printer sound file as the dropdown shows it ("complete.mid" -> "complete").
+ std::string ad5x_sound_file_label(const std::string& file);
+ 
++/// The printer's own sounds in Klipper: `kiln_sound`, on the AD5X `ad5x_sound` (the
++/// same fields and commands); "" without one
++std::string printer_sound_object(const std::vector<std::string>& objects);
++
+ class SoundSettingsOverlay : public OverlayBase {
+   public:
+     /// Print events of the `ad5x_sound` object, one row each
 diff --git a/src/api/moonraker_discovery_sequence.cpp b/src/api/moonraker_discovery_sequence.cpp
-index b5e3373123..94038ecfbc 100644
+index 9af49b4..9794664 100644
 --- a/src/api/moonraker_discovery_sequence.cpp
 +++ b/src/api/moonraker_discovery_sequence.cpp
-@@ -1927,12 +1927,13 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
+@@ -11,6 +11,7 @@
+ #include "ui_settings_kiln_memory.h"
+ #include "ui_settings_kiln_webui.h"
+ #include "ui_settings_kiln_recovery.h"
++#include "ui_settings_sound.h"
+ #include "accel_sensor_manager.h"
+ #include "ams_backend.h"
+ #include "ams_state.h"
+@@ -1942,13 +1943,12 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
          }
      }
  
 -    // AD5X printer sounds (ui_settings_sound.cpp): the settings, the sound files
 +    // Printer sounds (ui_settings_sound.cpp): the settings, the sound files
      // and whether one plays; small and rarely changing, so the whole object.
-+    // The Creator 5's is Kiln's name, `kiln_sound` (no `ad5x_sound` there).
-     {
-         const auto& objects = hw.printer_objects();
+-    {
+-        const auto& objects = hw.printer_objects();
 -        if (std::find(objects.begin(), objects.end(), "ad5x_sound") != objects.end()) {
 -            subscription_objects["ad5x_sound"] = nullptr;
-+        if (std::find(objects.begin(), objects.end(), "kiln_sound") != objects.end()) {
-+            subscription_objects["kiln_sound"] = nullptr;
-         }
+-        }
++    // `kiln_sound`, or `ad5x_sound` on the AD5X.
++    if (const std::string sounds = helix::settings::printer_sound_object(hw.printer_objects());
++        !sounds.empty()) {
++        subscription_objects[sounds] = nullptr;
      }
  
+     // AD5X nozzle size (ui_ad5x_nozzle.cpp): four small fields that change only
 diff --git a/src/ui/settings/ui_settings_sound.cpp b/src/ui/settings/ui_settings_sound.cpp
-index 4c6f3a10f6..87b5d2703c 100644
+index 4c6f3a1..28799da 100644
 --- a/src/ui/settings/ui_settings_sound.cpp
 +++ b/src/ui/settings/ui_settings_sound.cpp
-@@ -48,7 +48,9 @@ int event_slider_value(lv_event_t* e) {
- // AD5X printer sounds: the `ad5x_sound` Klipper object
+@@ -45,10 +45,14 @@ int event_slider_value(lv_event_t* e) {
+ }
+ 
+ // ----------------------------------------------------------------------------
+-// AD5X printer sounds: the `ad5x_sound` Klipper object
++// Printer sounds: the `kiln_sound` or `ad5x_sound` Klipper object
  // ----------------------------------------------------------------------------
  
 -constexpr const char* kPrinterSoundObject = "ad5x_sound";
-+// The Creator 5's config has Kiln's name for it, [kiln_sound] (the same
-+// module; klipper/extras/kiln_sound.py), and no `ad5x_sound`
-+constexpr const char* kPrinterSoundObject = "kiln_sound";
++/// The printer's own sounds now, "" without (printer_sound_object())
++std::string current_sound_object() {
++    IMoonrakerAPI* api = get_moonraker_api();
++    return api ? settings::printer_sound_object(api->hardware().printer_objects()) : std::string();
++}
  
  /// One print event: SOUND_SETUP parameter (upper-cased), its row in
  /// settings_sound_overlay.xml and the subject that enables its play button.
+@@ -331,13 +335,17 @@ void SoundSettingsOverlay::handle_test_tracker() {
+ 
+ namespace helix::settings {
+ 
+-bool SoundSettingsOverlay::printer_sounds_available() {
+-    IMoonrakerAPI* api = get_moonraker_api();
+-    if (!api) {
+-        return false;
++std::string printer_sound_object(const std::vector<std::string>& objects) {
++    for (const char* name : {"kiln_sound", "ad5x_sound"}) {
++        if (std::find(objects.begin(), objects.end(), name) != objects.end()) {
++            return name;
++        }
+     }
+-    const auto& objects = api->hardware().printer_objects();
+-    return std::find(objects.begin(), objects.end(), kPrinterSoundObject) != objects.end();
++    return {};
++}
++
++bool SoundSettingsOverlay::printer_sounds_available() {
++    return !current_sound_object().empty();
+ }
+ 
+ void SoundSettingsOverlay::activate_printer_sounds() {
+@@ -352,12 +360,13 @@ void SoundSettingsOverlay::activate_printer_sounds() {
+     if (IMoonrakerAPI* api = get_moonraker_api()) {
+         const auto token = lifetime_.token();
+         // Runs on the WebSocket thread: copy the object out, apply it on the main thread.
+-        const SubscriptionId id = api->subscribe_notifications([this, token](const json& note) {
++        const SubscriptionId id = api->subscribe_notifications([this, token, name = current_sound_object()](
++                                                                   const json& note) {
+             const json* params = json_util::find_member(note, "params");
+             if (!params || !params->is_array() || params->empty()) {
+                 return;
+             }
+-            const json* obj = json_util::find_member((*params)[0], kPrinterSoundObject);
++            const json* obj = json_util::find_member((*params)[0], name.c_str());
+             if (!obj || !obj->is_object()) {
+                 return;
+             }
+@@ -394,14 +403,18 @@ void SoundSettingsOverlay::query_printer_sounds() {
+     if (!client || client->get_connection_state() != ConnectionState::CONNECTED) {
+         return;
+     }
++    const std::string name = current_sound_object();
++    if (name.empty()) {
++        return;
++    }
+     const auto token = lifetime_.token();
+-    json params = {{"objects", {{kPrinterSoundObject, nullptr}}}};
++    json params = {{"objects", {{name, nullptr}}}};
+     client->send_jsonrpc(
+         "printer.objects.query", params,
+-        [this, token](const json& response) {
++        [this, token, name](const json& response) {
+             const json* result = json_util::find_member(response, "result");
+             const json* status = result ? json_util::find_member(*result, "status") : nullptr;
+-            const json* obj = status ? json_util::find_member(*status, kPrinterSoundObject) : nullptr;
++            const json* obj = status ? json_util::find_member(*status, name.c_str()) : nullptr;
+             if (!obj || !obj->is_object()) {
+                 return;
+             }
+@@ -412,8 +425,8 @@ void SoundSettingsOverlay::query_printer_sounds() {
+                 apply_printer_sounds();
+             });
+         },
+-        [](const MoonrakerError& err) {
+-            spdlog::debug("[Sound] {} query failed: {}", kPrinterSoundObject, err.message);
++        [name](const MoonrakerError& err) {
++            spdlog::debug("[Sound] {} query failed: {}", name, err.message);
+         },
+         0, /*silent=*/true);
+ }
+diff --git a/tests/unit/test_printer_sound_object.cpp b/tests/unit/test_printer_sound_object.cpp
+new file mode 100644
+index 0000000..fde03a6
+--- /dev/null
++++ b/tests/unit/test_printer_sound_object.cpp
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#include "ui_settings_sound.h"
++
++#include "../catch_amalgamated.hpp"
++
++TEST_CASE("printer sounds: each printer's own name for them", "[settings][kiln]") {
++    using helix::settings::printer_sound_object;
++    using V = std::vector<std::string>;
++    CHECK(printer_sound_object(V{"toolhead", "ad5x_sound"}) == "ad5x_sound");
++    CHECK(printer_sound_object(V{"toolhead", "kiln_sound"}) == "kiln_sound");
++    CHECK(printer_sound_object(V{"toolhead"}).empty());
++}
