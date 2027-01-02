@@ -1,0 +1,356 @@
+Filament taken out while the printer is idle raises no runout dialog
+
+The home card only learned that filament had been there from a change of
+the runout subject, which is 0 before the first reading too: on a printer
+that starts up loaded, the owner's own spool change was announced as
+"Filament Runout". The sensor manager now keeps, per sensor, whether its
+filament left with no job on the machine.
+
+A dialog for a sensor found empty closes when that sensor has filament
+again. On a tool changer it names the empty tools, and leaves out Unload
+and Purge, which did nothing there.
+
+diff --git a/include/filament_sensor_manager.h b/include/filament_sensor_manager.h
+index 91c6d4c..a36528c 100644
+--- a/include/filament_sensor_manager.h
++++ b/include/filament_sensor_manager.h
+@@ -260,6 +260,18 @@ class FilamentSensorManager : public sensors::SensorManager {
+     /// active printer (false when none reads empty).
+     [[nodiscard]] bool idle_runout_acknowledged() const;
+ 
++    /// Whether every empty runout sensor was emptied while no job held the
++    /// machine: nothing extrudes then, so somebody took the filament out. False
++    /// when none is empty, and for a sensor whose first reading was empty.
++    [[nodiscard]] bool idle_removals_only() const;
++
++    /// The klipper names of the runout-monitoring sensors reading empty.
++    [[nodiscard]] std::set<std::string> empty_runout_sensors() const;
++
++    /// The lanes of the runout-monitoring sensors reading empty, in order;
++    /// a sensor that belongs to no lane is left out.
++    [[nodiscard]] std::vector<int> empty_runout_lanes() const;
++
+     /**
+      * @brief The lane of the runout has_real_runout() finds, or nullopt for none.
+      *
+diff --git a/include/filament_sensor_types.h b/include/filament_sensor_types.h
+index ad0c1e9..1015004 100644
+--- a/include/filament_sensor_types.h
++++ b/include/filament_sensor_types.h
+@@ -83,10 +83,11 @@ struct FilamentSensorState {
+     int detection_count;    ///< Motion sensors: cumulative detection events
+     bool available;         ///< Whether the sensor exists in current Klipper config
+     bool reported;          ///< A status frame for it has arrived since discovery
++    bool emptied_idle;      ///< Empty because filament left it while no job held the machine
+ 
+     FilamentSensorState()
+         : filament_detected(true), enabled(true), detection_count(0), available(false),
+-          reported(false) {}
++          reported(false), emptied_idle(false) {}
+     // filament_detected defaults to true ("present until proven empty"): the runout
+     // queries ignore the startup grace period and can run before Moonraker's first
+     // status frame, which must never read as a runout.
+diff --git a/src/print/filament_sensor_manager.cpp b/src/print/filament_sensor_manager.cpp
+index 6579878..0a80697 100644
+--- a/src/print/filament_sensor_manager.cpp
++++ b/src/print/filament_sensor_manager.cpp
+@@ -632,6 +632,33 @@ bool FilamentSensorManager::idle_runout_acknowledged() const {
+     });
+ }
+ 
++bool FilamentSensorManager::idle_removals_only() const {
++    std::lock_guard<std::recursive_mutex> lock(mutex());
++    const auto empty = empty_runout_sensors_locked();
++    return !empty.empty() && std::all_of(empty.begin(), empty.end(), [this](const std::string& n) {
++        const auto* st = state(n);
++        return st && st->emptied_idle;
++    });
++}
++
++std::set<std::string> FilamentSensorManager::empty_runout_sensors() const {
++    std::lock_guard<std::recursive_mutex> lock(mutex());
++    return empty_runout_sensors_locked();
++}
++
++std::vector<int> FilamentSensorManager::empty_runout_lanes() const {
++    std::set<int> lanes;
++    std::lock_guard<std::recursive_mutex> lock(mutex());
++    if (master_enabled_) {
++        for (const auto& c : runout_candidates_locked()) {
++            if (c.lane >= 0) {
++                lanes.insert(c.lane);
++            }
++        }
++    }
++    return {lanes.begin(), lanes.end()};
++}
++
+ bool FilamentSensorManager::has_real_runout() const {
+     return real_runout_lane().has_value();
+ }
+@@ -1221,6 +1248,9 @@ void FilamentSensorManager::update_from_status(const json& status) {
+                 if (state.filament_detected) {
+                     observed_runouts_.erase(sensor.klipper_name);
+                 }
++                // A first reading of empty is the sensor's state, not a removal.
++                state.emptied_idle =
++                    !state.filament_detected && old_state.reported && !job_owns_machine;
+ 
+                 // Log at WARN if this is a runout (filament gone) on an active sensor.
+                 // A first reading of empty is the sensor's state, not an edge.
+diff --git a/src/ui/panel_widgets/print_status_widget.cpp b/src/ui/panel_widgets/print_status_widget.cpp
+index 0fcd114..bc26b40 100644
+--- a/src/ui/panel_widgets/print_status_widget.cpp
++++ b/src/ui/panel_widgets/print_status_widget.cpp
+@@ -21,6 +21,7 @@
+ #include "core/observer_factory.h"
+ #include "core/subject.h"
+ #include "display_format.h"
++#include "display_numbering.h"
+ #include "filament_op_execute.h"
+ #include "filament_op_router.h"
+ #include "filament_sensor_manager.h"
+@@ -306,6 +307,13 @@ void PrintStatusWidget::attach(lv_obj_t* widget_obj, lv_obj_t* parent_screen) {
+         },
+         fsm.subjects_lifetime());
+ 
++    // A dialog raised for an empty sensor is answered once that sensor has
++    // filament again, also while another one still reads empty.
++    runout_refill_observer_ = observe<int>(
++        fsm.get_runout_signature_subject(), this,
++        [](PrintStatusWidget* self, int) { self->close_answered_runout_modal(); },
++        fsm.subjects_lifetime());
++
+     // History names the idle print and its picture. Deferred through the token:
+     // PrintHistoryManager notifies on the main thread today, and the defer keeps
+     // a background caller safe.
+@@ -379,6 +387,7 @@ void PrintStatusWidget::detach() {
+     objects_observer_.reset();
+     language_observer_.reset();
+     filament_runout_observer_.reset();
++    runout_refill_observer_.reset();
+     connection_observer_.reset();
+     nozzle_icon_binder_.unbind();
+     bed_icon_binder_.unbind();
+@@ -1145,6 +1154,15 @@ void PrintStatusWidget::check_and_show_idle_runout_modal() {
+         return;
+     }
+ 
++    // The same hand-pull, for a sensor whose loaded reading never reached this
++    // widget: the runout subject is 0 before the first reading too, so on a
++    // printer that starts up loaded nothing changes that it could watch. After
++    // the grace above, so a requested unload still spends it.
++    if (fsm.idle_removals_only()) {
++        spdlog::debug("[PrintStatusWidget] Filament was taken out while idle - no dialog");
++        return;
++    }
++
+     // A dialog already up stays as it was raised: the sensors that emptied
+     // since have not been shown to anyone, so they stay unacknowledged.
+     const bool already_open = runout_modal_.is_visible();
+@@ -1193,7 +1211,46 @@ void PrintStatusWidget::show_idle_runout_modal() {
+         // Cancel not applicable when idle
+     });
+ 
+-    runout_modal_.show(parent_screen_);
++    // With a sensor per toolhead "any filament" is not true: say which are empty.
++    auto& fsm = helix::FilamentSensorManager::instance();
++    std::string title;
++    if (auto* backend = AmsState::instance().get_backend();
++        backend && backend->supports_per_tool_spool_assignment()) {
++        std::string tools;
++        for (const int lane : fsm.empty_runout_lanes()) {
++            tools += (tools.empty() ? "" : ", ") + helix::ui::tool_label(lane);
++        }
++        if (!tools.empty()) {
++            title = fmt::format(fmt::runtime(lv_tr("{} has no filament")), tools);
++        }
++    }
++    const char* attrs[] = {"title", title.c_str(), "message", lv_tr("Load filament"),
++                           nullptr};
++    runout_modal_.show(parent_screen_, title.empty() ? nullptr : attrs);
++    raised_for_sensors_ = fsm.empty_runout_sensors();
++
++    // Nothing is in an empty tool to unload or purge.
++    for (const char* name : {"btn_unload_filament", "btn_purge"}) {
++        lv_obj_t* dialog = runout_modal_.dialog();
++        if (lv_obj_t* btn = dialog ? lv_obj_find_by_name(dialog, name) : nullptr) {
++            lv_obj_add_flag(btn, LV_OBJ_FLAG_HIDDEN);
++        }
++    }
++}
++
++void PrintStatusWidget::close_answered_runout_modal() {
++    if (raised_for_sensors_.empty() || !runout_modal_.is_visible()) {
++        return;
++    }
++    const auto empty = helix::FilamentSensorManager::instance().empty_runout_sensors();
++    const bool still_empty =
++        std::any_of(raised_for_sensors_.begin(), raised_for_sensors_.end(),
++                    [&](const std::string& n) { return empty.count(n) > 0; });
++    if (!still_empty) {
++        spdlog::info("[PrintStatusWidget] Filament is back - closing the idle runout modal");
++        raised_for_sensors_.clear();
++        runout_modal_.hide();
++    }
+ }
+ 
+ void PrintStatusWidget::dispatch_load() {
+diff --git a/src/ui/panel_widgets/print_status_widget.h b/src/ui/panel_widgets/print_status_widget.h
+index 64a400a..62c13e4 100644
+--- a/src/ui/panel_widgets/print_status_widget.h
++++ b/src/ui/panel_widgets/print_status_widget.h
+@@ -26,6 +26,7 @@
+ #include <ctime>
+ #include <functional>
+ #include <memory>
++#include <set>
+ #include <string>
+ #include <vector>
+ 
+@@ -187,6 +188,7 @@ class PrintStatusWidget : public PanelWidget {
+ 
+     void check_and_show_idle_runout_modal();
+     void show_idle_runout_modal();
++    void close_answered_runout_modal();
+     /**
+      * @brief Dispatch the idle runout dialog's "Load filament" action.
+      *
+@@ -238,6 +240,7 @@ class PrintStatusWidget : public PanelWidget {
+     ObserverGuard objects_observer_;
+     ObserverGuard language_observer_;
+     ObserverGuard filament_runout_observer_;
++    ObserverGuard runout_refill_observer_;
+     ObserverGuard connection_observer_;
+ #if defined(HELIX_PLATFORM_ESP32)
+     ObserverGuard print_psram_thumb_observer_;
+@@ -281,6 +284,8 @@ class PrintStatusWidget : public PanelWidget {
+ 
+     RunoutGuidanceModal runout_modal_;
+     bool runout_modal_shown_ = false;
++    /// The sensors that were empty when the idle dialog went up.
++    std::set<std::string> raised_for_sensors_;
+     /// Set once this widget has seen the runout sensor report filament present.
+     /// It separates the two ways the sensor can read empty while idle: an edge
+     /// this widget watched happen, and a state it found on arrival.
+diff --git a/tests/unit/test_print_status_widget_idle_runout_edge.cpp b/tests/unit/test_print_status_widget_idle_runout_edge.cpp
+index 47e62d8..b333eea 100644
+--- a/tests/unit/test_print_status_widget_idle_runout_edge.cpp
++++ b/tests/unit/test_print_status_widget_idle_runout_edge.cpp
+@@ -287,6 +287,26 @@ TEST_CASE_METHOD(IdleRunoutEdgeFixture,
+     CHECK(PrintStatusWidgetTestAccess::runout_modal_shown(widget));
+ }
+ 
++TEST_CASE_METHOD(IdleRunoutEdgeFixture,
++                 "Filament pulled while idle stays quiet when the printer booted with it loaded",
++                 "[print_status_widget][runout][idle_pull_after_boot]") {
++    // The usual boot: the home card is built before the first reading, and the
++    // first reading says "loaded". The runout subject is 0 before and after, so
++    // nothing changes that the widget could take for a sighting of filament.
++    switch_printer();
++    PrintStatusWidget widget("print_status");
++    widget.attach(create_mock_tree(), test_screen());
++    settle();
++
++    rediscover();
++    set_filament(true);
++    REQUIRE_FALSE(PrintStatusWidgetTestAccess::runout_modal_shown(widget));
++
++    // The owner pulls the filament to change spools.
++    set_filament(false);
++    CHECK_FALSE(PrintStatusWidgetTestAccess::runout_modal_shown(widget));
++}
++
+ TEST_CASE_METHOD(IdleRunoutEdgeFixture,
+                  "A same-named sensor on the next printer starts without the old reading",
+                  "[print_status_widget][runout][idle_runout_switch]") {
+@@ -299,6 +319,89 @@ TEST_CASE_METHOD(IdleRunoutEdgeFixture,
+     CHECK_FALSE(FilamentSensorManager::instance().has_real_runout());
+ }
+ 
++TEST_CASE_METHOD(IdleRunoutEdgeFixture,
++                 "Filament pulled after a finished print stays quiet",
++                 "[print_status_widget][runout][idle_pull_after_boot]") {
++    // Booted loaded, printed to the end, and the finished print is still on the
++    // screen when the owner pulls the filament for the next one.
++    switch_printer();
++    PrintStatusWidget widget("print_status");
++    widget.attach(create_mock_tree(), test_screen());
++    settle();
++    rediscover();
++    set_filament(true);
++    helix::test::set_wire_state(get_printer_state(), PrintJobState::PRINTING);
++    settle();
++    helix::test::set_wire_state(get_printer_state(), PrintJobState::COMPLETE);
++    settle();
++    REQUIRE(get_printer_state().print_state().get_print_lifecycle() == PrintState::Complete);
++
++    set_filament(false);
++    CHECK_FALSE(PrintStatusWidgetTestAccess::runout_modal_shown(widget));
++}
++
++TEST_CASE_METHOD(IdleRunoutEdgeFixture,
++                 "Filament that left during a print is not taken for a hand-pull",
++                 "[print_status_widget][runout][idle_pull_after_boot]") {
++    auto& fsm = FilamentSensorManager::instance();
++    set_filament(true);
++    helix::test::set_wire_state(get_printer_state(), PrintJobState::PRINTING);
++    settle();
++    set_filament(false);
++    CHECK_FALSE(fsm.idle_removals_only());
++
++    // The next spool, pulled with nothing printing, is one.
++    set_filament(true);
++    set_idle();
++    set_filament(false);
++    CHECK(fsm.idle_removals_only());
++}
++
++TEST_CASE_METHOD(LVGLUITestFixture,
++                 "One tool found empty asks, and the dialog closes when that tool is loaded",
++                 "[print_status_widget][runout][idle_pull_after_boot]") {
++    static constexpr const char* kFirst = "filament_switch_sensor runout_sensor";
++    static constexpr const char* kSecond = "filament_switch_sensor second_runout";
++    auto settle = [] { helix::ui::UpdateQueue::instance().drain_until_empty(); };
++    auto report = [&](const char* sensor, bool detected) {
++        auto& fsm = FilamentSensorManager::instance();
++        PostUnloadGraceTestAccess::clear_startup_grace(fsm);
++        fsm.update_from_status(
++            nlohmann::json{{sensor, {{"filament_detected", detected}, {"enabled", true}}}});
++        settle();
++    };
++    PanelWidgetManager::instance().init_widget_subjects();
++    helix::print_status_model_init_subjects();
++    AmsState::instance().clear_backends();
++    auto& fsm = FilamentSensorManager::instance();
++    fsm.init_subjects();
++    PostUnloadGraceTestAccess::reset(fsm);
++    fsm.set_master_enabled(true);
++    discover_filament_sensors(fsm, {kFirst, kSecond});
++    PostUnloadGraceTestAccess::force_role(fsm, kFirst, FilamentSensorRole::RUNOUT);
++    PostUnloadGraceTestAccess::force_role(fsm, kSecond, FilamentSensorRole::RUNOUT);
++    helix::test::set_wire_state(state(), PrintJobState::STANDBY);
++    settle();
++    report(kSecond, true);
++    report(kFirst, false);
++    {
++        PrintStatusWidget widget("print_status");
++        widget.attach(create_print_card_tree(test_screen()), test_screen());
++        settle();
++        REQUIRE(PrintStatusWidgetTestAccess::runout_modal_visible(widget));
++
++        // Another tool's filament comes and goes: the first is still empty.
++        report(kSecond, false);
++        CHECK(PrintStatusWidgetTestAccess::runout_modal_visible(widget));
++
++        // The empty tool is loaded; the second stays out, and nobody asks.
++        report(kFirst, true);
++        CHECK_FALSE(PrintStatusWidgetTestAccess::runout_modal_visible(widget));
++    }
++    AmsState::instance().clear_backends();
++    settle();
++}
++
+ TEST_CASE_METHOD(LVGLUITestFixture,
+                  "A dialog already open acknowledges no sensor it was not raised for",
+                  "[print_status_widget][runout][idle_runout_switch]") {
