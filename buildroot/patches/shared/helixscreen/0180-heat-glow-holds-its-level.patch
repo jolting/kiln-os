@@ -1,0 +1,156 @@
+The heat glow holds its level while a reading hovers at its start
+
+A chamber at 30 C that wanders by a tenth switched the red glow in the
+printer picture on and off, which reads as the chamber light blinking. A
+level is now left only 2 C below where it began, on the home screen and the
+Print Status screen.
+
+diff --git a/include/plate_glow.h b/include/plate_glow.h
+index 0044819..b9b9dc8 100644
+--- a/include/plate_glow.h
++++ b/include/plate_glow.h
+@@ -16,11 +16,14 @@ namespace helix {
+ /// How strongly a bed at `current_deci` (tenths of a degree) glows: 0 for a
+ /// plate too cool to burn, then 1 (warm), 2 (hot) and 3 (very hot). It reads
+ /// the temperature, not the target, so a plate cooling from 100°C still glows.
+-int bed_glow_level(int current_deci);
++///
++/// `shown` is the level on screen now: a level is left only 2°C below where it
++/// began, or a reading that hovers there blinks the glow like a light.
++int bed_glow_level(int current_deci, int shown = 0);
+ 
+ /// The same scale for a chamber's air: 0 at room temperature, then 1 past 30°C,
+ /// 2 from 45°C and 3 from 60°C.
+-int chamber_glow_level(int current_deci);
++int chamber_glow_level(int current_deci, int shown = 0);
+ 
+ /// An 8-bit coverage mask placed in its owner's coordinates.
+ struct PlateGlowMask {
+diff --git a/include/ui_print_status_tiles.h b/include/ui_print_status_tiles.h
+index 1c577c0..508b65f 100644
+--- a/include/ui_print_status_tiles.h
++++ b/include/ui_print_status_tiles.h
+@@ -232,6 +232,9 @@ class PrintStatusTiles {
+     std::string part_fan_;
+     std::string hotend_fan_;
+     std::string aux_fan_;
++    // The glow levels last shown, which a reading hovering at a level keeps
++    int bed_glow_ = 0;
++    int chamber_glow_ = 0;
+     /// The last layout's mode: heater duty is sized for it.
+     CalloutMode last_mode_ = CalloutMode::ImageOnly;
+ 
+diff --git a/src/ui/home/plate_glow.cpp b/src/ui/home/plate_glow.cpp
+index 36e5a8b..7807a14 100644
+--- a/src/ui/home/plate_glow.cpp
++++ b/src/ui/home/plate_glow.cpp
+@@ -20,12 +20,20 @@ struct GlowScale {
+ constexpr GlowScale kBedScale{ui::temperature::kResidualHeatThresholdDeci, 700, 900};
+ constexpr GlowScale kChamberScale{300, 450, 600};
+ 
+-int glow_level(int current_deci, const GlowScale& s) {
++/// How far below a level's start the reading falls before the level is left.
++constexpr int kGlowHoldDeci = 20;
++
++int level_at(int current_deci, const GlowScale& s) {
+     if (current_deci <= s.warm)
+         return 0;
+     return current_deci >= s.very_hot ? 3 : current_deci >= s.hot ? 2 : 1;
+ }
+ 
++int glow_level(int current_deci, int shown, const GlowScale& s) {
++    return std::max(level_at(current_deci, s),
++                    std::min(shown, level_at(current_deci + kGlowHoldDeci, s)));
++}
++
+ /// The plate's own fill, and the haze's strength where it leaves the plate.
+ constexpr float kPlateAlpha = 110.f;
+ constexpr float kHazeAlpha = 120.f;
+@@ -105,12 +113,12 @@ float quad_cover(const QuadEdges& e, float x, float y) {
+ 
+ } // namespace
+ 
+-int bed_glow_level(int current_deci) {
+-    return glow_level(current_deci, kBedScale);
++int bed_glow_level(int current_deci, int shown) {
++    return glow_level(current_deci, shown, kBedScale);
+ }
+ 
+-int chamber_glow_level(int current_deci) {
+-    return glow_level(current_deci, kChamberScale);
++int chamber_glow_level(int current_deci, int shown) {
++    return glow_level(current_deci, shown, kChamberScale);
+ }
+ 
+ PlateGlowMask render_region_glow(const std::vector<GlowQuad>& quads, CalloutPoint source,
+diff --git a/src/ui/panel_widgets/printer_image_widget.cpp b/src/ui/panel_widgets/printer_image_widget.cpp
+index f059352..d4d283e 100644
+--- a/src/ui/panel_widgets/printer_image_widget.cpp
++++ b/src/ui/panel_widgets/printer_image_widget.cpp
+@@ -744,7 +744,8 @@ void PrinterImageWidget::update_callouts() {
+     const HeatState bed_heat = heater_display(bed_cur, bed_tgt).state;
+     const int bed_heating = heater_region_glows(bed_heat) ? 1 : 0;
+     lv_subject_set_int(callout_.bed_heating, bed_heating);
+-    const int glow_level = bed_glow_level(bed_cur);
++    const int glow_level =
++        bed_glow_level(bed_cur, lv_subject_get_int(callout_.bed_glow_level));
+     if (lv_subject_get_int(callout_.bed_glow_level) != glow_level) {
+         lv_subject_set_int(callout_.bed_glow_level, glow_level);
+         changed = true;
+@@ -757,7 +758,10 @@ void PrinterImageWidget::update_callouts() {
+         read_int_or_zero(ps.capabilities_state().subject(Capability::HasChamber)) != 0;
+     heater(chamber_cur, chamber_tgt, has_chamber, callout_.chamber_shown, CalloutKind::Chamber,
+            callout_text(CalloutKind::Chamber));
+-    const int chamber_level = has_chamber ? chamber_glow_level(chamber_cur) : 0;
++    const int chamber_level =
++        has_chamber
++            ? chamber_glow_level(chamber_cur, lv_subject_get_int(callout_.chamber_glow_level))
++            : 0;
+     if (lv_subject_get_int(callout_.chamber_glow_level) != chamber_level) {
+         lv_subject_set_int(callout_.chamber_glow_level, chamber_level);
+         changed = true;
+diff --git a/src/ui/print/ui_print_status_tiles.cpp b/src/ui/print/ui_print_status_tiles.cpp
+index 0873dbe..81fad10 100644
+--- a/src/ui/print/ui_print_status_tiles.cpp
++++ b/src/ui/print/ui_print_status_tiles.cpp
+@@ -561,9 +561,9 @@ ChipContent PrintStatusTiles::heater(PrintStatusChip chip, bool show_power, bool
+     // The plate and the chamber glow by how hot they are, at target or cooling as
+     // much as climbing.
+     if (chip == PrintStatusChip::Bed && present)
+-        c.glow = bed_glow_level(current);
++        c.glow = bed_glow_ = bed_glow_level(current, bed_glow_);
+     if (chip == PrintStatusChip::Chamber && present)
+-        c.glow = chamber_glow_level(current);
++        c.glow = chamber_glow_ = chamber_glow_level(current, chamber_glow_);
+     return c;
+ }
+ 
+diff --git a/tests/unit/test_plate_glow.cpp b/tests/unit/test_plate_glow.cpp
+index 8af053a..4215e98 100644
+--- a/tests/unit/test_plate_glow.cpp
++++ b/tests/unit/test_plate_glow.cpp
+@@ -137,3 +137,24 @@ TEST_CASE("render_region_glow: a cutout takes the glow away where it sits", "[pl
+     CHECK(alpha_at(cut, 49, 35) < alpha_at(plain, 49, 35));  // its edge feathers too
+     CHECK(alpha_at(cut, 51, 35) == alpha_at(plain, 51, 35));
+ }
++
++TEST_CASE("A glow does not blink while the reading hovers at a level's start",
++          "[plate_glow][glow_hold]") {
++    // A chamber at 30°C that wanders by a tenth, as a sensor does.
++    int shown = 0, changes = 0;
++    for (const int deci : {298, 300, 301, 299, 302, 300, 298, 301, 295, 303}) {
++        const int next = chamber_glow_level(deci, shown);
++        changes += next != shown;
++        shown = next;
++    }
++    CHECK(changes == 1);
++    CHECK(shown == 1);
++
++    CHECK(chamber_glow_level(281, 1) == 1);
++    CHECK(chamber_glow_level(280, 1) == 0); // 2°C below: cooled down
++    CHECK(chamber_glow_level(440, 2) == 2);
++    CHECK(chamber_glow_level(429, 2) == 1);
++    CHECK(chamber_glow_level(250, 3) == 0); // far below: at once
++    CHECK(bed_glow_level(690, 2) == 2);
++    CHECK(bed_glow_level(679, 2) == 1);
++}
