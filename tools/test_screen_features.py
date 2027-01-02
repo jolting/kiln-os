@@ -23,7 +23,7 @@ import tomllib
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATCHES = os.path.join(REPO, "buildroot/patches")
 # The order helixscreen.mk applies them in
-FOLDERS = ("shared", "ad5x", "creator5", "snapmakeru1")
+FOLDERS = ("shared", "ad5x", "creator5", "snapmakeru1", "flsunv400")
 DEVICE_PY = os.path.join(REPO, "buildroot/board/common/kiln_device.py")
 HAS = re.compile(r'kiln::has\(\s*"([^"]+)"|(?<![\w.:>])has\(\s*"([a-z_]+\.[a-z_]+)"')
 PARAM = re.compile(r'(?:kiln::|(?<![\w.:>]))param\(\s*"([a-z_]+\.[a-z_]+)"\s*,\s*"([^"]+)"')
