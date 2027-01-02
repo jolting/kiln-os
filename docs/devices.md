@@ -205,7 +205,7 @@ without `addable` counts as not addable.
 | `filament.lanes` | filament lanes the printer feeds from (an IFS, an MMU, one spool per tool) | yes | yes | yes | 1.20 | lane plugins, `lane_data` readers; kiln_os `lane_data` |
 | `filament.ifs` | Flashforge's IFS filament unit | yes | no | no | 1.20 | IFS screens and macros, kiln-happy-hare, slot plugins; kiln_os `ifs`, `ifs_firmware` |
 | `filament.runout` | filament runout or motion sensors | yes | yes | yes | 1.22 | |
-| `tool.multi` | more than one tool; parameters `count`, `kind`, `idle_heating` (a tool not in use may heat), `max_heating` (hotends heating up at once) | no | yes | no | 1.20 | Klipper's `kiln_tools` (`idle_heating`, `max_heating`, from `device.json`) |
+| `tool.multi` | more than one tool; parameters `count`, `kind`, `idle_heating` (a tool not in use may heat), `max_heating` (hotends heating up at once), `nozzle_height` (what measures each nozzle's height) | no | yes | no | 1.20 | Klipper's `kiln_tools` (`idle_heating`, `max_heating`, from `device.json`), HelixScreen (`nozzle_height`) |
 | `home.z` | Z homes on its own (how: kind) | yes | yes | no | 1.22 | |
 | `probe.bed` | a bed probe (any kind) | yes | yes | yes | 1.20 | probe and mesh macros |
 | `probe.load_cell` | a load cell probe | yes | no | no | 1.20 | Z from force, weighing board calibration |
@@ -243,7 +243,7 @@ without `addable` counts as not addable.
 | `net.ethernet` | wired network | yes | no | no | 1.20 | network screens |
 | `net.wifi` | Wi-Fi | yes | yes | no | 1.22 | |
 | `camera` | a camera | yes | yes | yes | 1.20 | timelapse, webcam |
-| `os.return_stock` | Kiln OS can put the vendor's firmware back | yes | yes | no | 1.20 | Return to Flashforge (kiln_os `return_stock`; the Creator 5's HelixScreen 0120) |
+| `os.return_stock` | Kiln OS can put the vendor's firmware back; parameters `firmware` (whose: "Flashforge") and `way` (`recovery_os`: the recovery OS writes it; `other_slot`: it is still in the other slot; `card_out`: take the memory card out, by hand) | yes | yes | no | 1.20 | Return to <maker> firmware (kiln_os `return_stock`; HelixScreen 0120 and 0177) |
 | `os.boot_recovery` | a recovery OS to boot into | yes | yes | no | 1.20 | Boot into recovery (kiln_os `boot_recovery`; the Creator 5's HelixScreen 0120) |
 | `os.extended_memory` | Extended memory mode (512 MiB boards) | yes | no | no | 1.20 | Extended memory (kiln_os `memory_mode`, 512 MiB boards) |
 | `os.own_bootloader` | Kiln's own boot loader can be installed | yes | no | no | 1.22 | |
