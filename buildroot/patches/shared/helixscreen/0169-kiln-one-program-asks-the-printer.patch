@@ -27,20 +27,20 @@ per printer comes back.
 
 Upstream-Status: Inappropriate [Kiln-specific]
 ---
- include/kiln_device.h                |  65 ++++++++++++
+ include/kiln_device.h                |  65 +++++++++++++++
  mk/splash.mk                         |   6 ++
  mk/watchdog.mk                       |   6 ++
  src/application/application.cpp      |   2 +
- src/application/xml_hot_reloader.cpp |  10 ++
- src/platform/kiln_device.cpp         | 190 +++++++++++++++++++++++++++++++++++
+ src/application/xml_hot_reloader.cpp |  10 +++
+ src/platform/kiln_device.cpp         | 201 +++++++++++++++++++++++++++++++++++++++++++++
  src/xml_registration.cpp             |   3 +-
- tests/unit/on_kiln_printer.h         |  37 +++++++
- tests/unit/test_kiln_device.cpp      |  89 ++++++++++++++++
- 9 files changed, 407 insertions(+), 1 deletion(-)
+ tests/unit/on_kiln_printer.h         |  43 ++++++++++
+ tests/unit/test_kiln_device.cpp      |  96 ++++++++++++++++++++++
+ 9 files changed, 431 insertions(+), 1 deletion(-)
 
 diff --git a/include/kiln_device.h b/include/kiln_device.h
 new file mode 100644
-index 00000000..dcbd4279
+index 0000000..dcbd427
 --- /dev/null
 +++ b/include/kiln_device.h
 @@ -0,0 +1,65 @@
@@ -110,7 +110,7 @@ index 00000000..dcbd4279
 +
 +} // namespace helix::kiln
 diff --git a/mk/splash.mk b/mk/splash.mk
-index 7f2751e3..43b34a14 100644
+index 7f2751e..43b34a1 100644
 --- a/mk/splash.mk
 +++ b/mk/splash.mk
 @@ -97,6 +97,7 @@ SPLASH_EXTRA_OBJS := \
@@ -134,7 +134,7 @@ index 7f2751e3..43b34a14 100644
  # are compiled once in json_utils.cpp, so it links with every binary that does.
  $(BUILD_DIR)/splash/json_utils.o: src/core/json_utils.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/splash
 diff --git a/mk/watchdog.mk b/mk/watchdog.mk
-index 7b4f44a3..71259c81 100644
+index 7b4f44a..71259c8 100644
 --- a/mk/watchdog.mk
 +++ b/mk/watchdog.mk
 @@ -108,6 +108,7 @@ WATCHDOG_EXTRA_OBJS := $(BUILD_DIR)/watchdog/config.o \
@@ -158,7 +158,7 @@ index 7b4f44a3..71259c81 100644
  # are compiled once in json_utils.cpp, so it links with every binary that does.
  $(BUILD_DIR)/watchdog/json_utils.o: src/core/json_utils.cpp $(LIBHV_LIB) $(LIBHV_JSON_HEADER) $(ABI_STAMP) | $(BUILD_DIR)/watchdog
 diff --git a/src/application/application.cpp b/src/application/application.cpp
-index e9bbb22f..f647d62f 100644
+index e9bbb22..f647d62 100644
 --- a/src/application/application.cpp
 +++ b/src/application/application.cpp
 @@ -40,6 +40,7 @@
@@ -178,7 +178,7 @@ index e9bbb22f..f647d62f 100644
      // --test aborts on the first LVGL call made off the LVGL thread, as the unit
      // tests do; HELIX_LVGL_THREAD_CHECK=report logs each call site and carries on.
 diff --git a/src/application/xml_hot_reloader.cpp b/src/application/xml_hot_reloader.cpp
-index 4a53fd1e..b9dd2a01 100644
+index 4a53fd1..b9dd2a0 100644
 --- a/src/application/xml_hot_reloader.cpp
 +++ b/src/application/xml_hot_reloader.cpp
 @@ -4,6 +4,7 @@
@@ -207,10 +207,10 @@ index 4a53fd1e..b9dd2a01 100644
          if (helix::is_xml_component_cpp_extended(comp_name)) {
 diff --git a/src/platform/kiln_device.cpp b/src/platform/kiln_device.cpp
 new file mode 100644
-index 00000000..0c723a1e
+index 0000000..c887cb0
 --- /dev/null
 +++ b/src/platform/kiln_device.cpp
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,201 @@
 +// Copyright (C) 2026 356C LLC
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -238,15 +238,26 @@ index 00000000..0c723a1e
 +// What the screen asks of each printer, by os-release's VERSION_CODENAME: only
 +// for a device.json that is missing or broken, so the printer keeps its touch
 +// fixes and pages. Kiln OS's tools/test_screen_features.py checks it against
-+// each printer's device.toml. kiln-model names a Creator 5 Pro as such.
++// each printer's device.toml. kiln-model names a Creator 5 Pro and a T1 Pro as such.
 +constexpr const char* kKnownPrinters[][2] = {
-+    {"AD5X", R"({"id": "ad5x", "features": {"filament.ifs": true, "tool.multi": false}})"},
++    {"AD5X", R"({"id": "ad5x", "features": {"filament.ifs": true, "tool.multi": false},
++        "feature_params": {"os.return_stock": {"firmware": "Flashforge", "way": "recovery_os"}}})"},
++    {"AD5M", R"({"id": "ad5m", "features": {"filament.ifs": false, "tool.multi": false}})"},
 +    {"Creator5", R"({"id": "creator5", "features": {"filament.ifs": false, "tool.multi": true},
-+        "feature_params": {"tool.multi": {"nozzle_height": "alignment_bowl"}}})"},
++        "feature_params": {"tool.multi": {"nozzle_height": "alignment_bowl"},
++            "os.return_stock": {"firmware": "Flashforge", "way": "recovery_os"}}})"},
 +    {"Creator5Pro", R"({"id": "creator5", "features": {"filament.ifs": false, "tool.multi": true},
-+        "feature_params": {"tool.multi": {"nozzle_height": "alignment_bowl"}}})"},
++        "feature_params": {"tool.multi": {"nozzle_height": "alignment_bowl"},
++            "os.return_stock": {"firmware": "Flashforge", "way": "recovery_os"}}})"},
++    {"FlsunT1", R"({"id": "flsunt1", "features": {"filament.ifs": false, "tool.multi": false},
++        "feature_params": {"os.return_stock": {"firmware": "FLSUN", "way": "card_out"}}})"},
++    {"FlsunT1Pro", R"({"id": "flsunt1", "features": {"filament.ifs": false, "tool.multi": false},
++        "feature_params": {"os.return_stock": {"firmware": "FLSUN", "way": "card_out"}}})"},
++    {"FlsunV400", R"({"id": "flsunv400", "features": {"filament.ifs": false, "tool.multi": false},
++        "feature_params": {"os.return_stock": {"firmware": "FLSUN", "way": "card_out"}}})"},
 +    {"SnapmakerU1", R"({"id": "snapmakeru1",
-+        "features": {"filament.ifs": false, "tool.multi": true}})"},
++        "features": {"filament.ifs": false, "tool.multi": true},
++        "feature_params": {"os.return_stock": {"firmware": "Snapmaker", "way": "other_slot"}}})"},
 +};
 +
 +struct Device {
@@ -402,7 +413,7 @@ index 00000000..0c723a1e
 +
 +} // namespace helix::kiln
 diff --git a/src/xml_registration.cpp b/src/xml_registration.cpp
-index c30c9157..af580c9a 100644
+index c30c915..af580c9 100644
 --- a/src/xml_registration.cpp
 +++ b/src/xml_registration.cpp
 @@ -3,6 +3,7 @@
@@ -424,10 +435,10 @@ index c30c9157..af580c9a 100644
          spdlog::error("[XML Registration] Failed to register: {}", path);
 diff --git a/tests/unit/on_kiln_printer.h b/tests/unit/on_kiln_printer.h
 new file mode 100644
-index 00000000..b799bb1b
+index 0000000..5b02362
 --- /dev/null
 +++ b/tests/unit/on_kiln_printer.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,43 @@
 +// Copyright (C) 2026 356C LLC
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -443,14 +454,20 @@ index 00000000..b799bb1b
 +/// Kiln OS's printers as their /etc/kiln/device.json has them, what the screen asks for
 +inline constexpr const char* kAd5x = R"({"id": "ad5x",
 +  "features": {"filament.ifs": true, "filament.lanes": true, "tool.multi": false},
-+  "feature_params": {"filament.lanes": {"count": 4}}})";
++  "feature_params": {"filament.lanes": {"count": 4},
++    "os.return_stock": {"firmware": "Flashforge", "way": "recovery_os"}}})";
 +inline constexpr const char* kCreator5 = R"({"id": "creator5",
 +  "features": {"filament.ifs": false, "filament.lanes": true, "tool.multi": true, "chamber.door": "runtime"},
 +  "feature_params": {"tool.multi": {"count": 4, "kind": "docked_head", "idle_heating": true,
-+    "xy_alignment": "alignment_bowl", "nozzle_height": "alignment_bowl"}}})";
++    "xy_alignment": "alignment_bowl", "nozzle_height": "alignment_bowl"},
++    "os.return_stock": {"firmware": "Flashforge", "way": "recovery_os"}}})";
 +inline constexpr const char* kSnapmakerU1 = R"({"id": "snapmakeru1",
 +  "features": {"filament.ifs": false, "filament.lanes": true, "tool.multi": true},
-+  "feature_params": {"tool.multi": {"count": 4, "kind": "docked_head", "idle_heating": true}}})";
++  "feature_params": {"tool.multi": {"count": 4, "kind": "docked_head", "idle_heating": true},
++    "os.return_stock": {"firmware": "Snapmaker", "way": "other_slot"}}})";
++inline constexpr const char* kFlsunV400 = R"({"id": "flsunv400",
++  "features": {"filament.ifs": false, "tool.multi": false},
++  "feature_params": {"os.return_stock": {"firmware": "FLSUN", "way": "card_out"}}})";
 +
 +/// This printer until the end of the scope
 +struct OnKilnPrinter {
@@ -467,10 +484,10 @@ index 00000000..b799bb1b
 +} // namespace helix::test
 diff --git a/tests/unit/test_kiln_device.cpp b/tests/unit/test_kiln_device.cpp
 new file mode 100644
-index 00000000..83a6dfac
+index 0000000..eea2ee3
 --- /dev/null
 +++ b/tests/unit/test_kiln_device.cpp
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,96 @@
 +// Copyright (C) 2026 356C LLC
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -546,6 +563,13 @@ index 00000000..83a6dfac
 +        CHECK(helix::kiln::device_id() == "snapmakeru1");
 +        CHECK(helix::kiln::has("tool.multi"));
 +        CHECK(helix::kiln::param("tool.multi", "nozzle_height").empty());
++        for (const auto& [name, id] : {std::pair{"AD5M", "ad5m"}, {"FlsunT1", "flsunt1"},
++                                       {"FlsunT1Pro", "flsunt1"}, {"FlsunV400", "flsunv400"}}) {
++            on(json, (std::string("VERSION_CODENAME=") + name).c_str());
++            CHECK(helix::kiln::device_id() == id);
++            CHECK_FALSE(helix::kiln::has("filament.ifs"));
++            CHECK_FALSE(helix::kiln::has("tool.multi"));
++        }
 +        // Another system, zMod's "<printer> <version>" among them, or no name
 +        for (const char* other : {"", "VERSION_CODENAME=noble\n", "VERSION_CODENAME=\"AD5X 1.6\"",
 +                                  "VERSION_CODENAME=\"\"", "VERSION_CODENAME="}) {
