@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hunter Laux <241397+jolting@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 21:00:00 -0700
+Subject: [PATCH] settings: Return to <maker> firmware (strings)
+
+The English and Russian for snapmakeru1's patch of this number, in place of
+the texts that named Flashforge.
+
+Upstream: not applicable (Kiln OS specific)
+---
+ translations/en.yml | 15 ++++++++++-----
+ translations/ru.yml | 15 ++++++++++-----
+ 2 files changed, 20 insertions(+), 10 deletions(-)
+
+diff --git a/translations/en.yml b/translations/en.yml
+index 7e98bdb..8daf201 100644
+--- a/translations/en.yml
++++ b/translations/en.yml
+@@ -7521,7 +7521,6 @@ translations:
+   'Calibration stopped. Heaters off, nothing saved.': 'Calibration stopped. Heaters off, nothing saved.'
+   'Can''t boot into recovery: {}': 'Can''t boot into recovery: {}'
+   'Can''t calibrate now': 'Can''t calibrate now'
+-  'Can''t return to Flashforge firmware: {}': 'Can''t return to Flashforge firmware: {}'
+   'Change the nozzle size to {}?': 'Change the nozzle size to {}?'
+   'Changing filament': 'Changing filament'
+   'Changing the nozzle size... Klipper will restart.': 'Changing the nozzle size... Klipper will restart.'
+@@ -7631,12 +7630,9 @@ translations:
+   'Purge box': 'Purge box'
+   'Remove {}?': 'Remove {}?'
+   'Restart into the recovery OS (install an update from a USB stick or the web page on port 8080)': 'Restart into the recovery OS (install an update from a USB stick or the web page on port 8080)'
+-  'Restart into the recovery OS to put Flashforge''s own firmware back': 'Restart into the recovery OS to put Flashforge''s own firmware back'
+   'Restarting into the recovery OS...': 'Restarting into the recovery OS...'
+   'Retracting filament': 'Retracting filament'
+   'Retracting {}': 'Retracting {}'
+-  'Return to Flashforge firmware': 'Return to Flashforge firmware'
+-  'Return to Flashforge firmware?': 'Return to Flashforge firmware?'
+   'Run Again': 'Run Again'
+   'Run Setup Wizard': 'Run Setup Wizard'
+   'Run the hotend PID tune and the first-layer Z offset test now? (The bed doesn''t need retuning.)': 'Run the hotend PID tune and the first-layer Z offset test now? (The bed doesn''t need retuning.)'
+@@ -7680,7 +7676,6 @@ translations:
+   'The nozzle fitted to the printer. Line widths, purge lengths and the first-layer test use it. Change it later in Settings.': 'The nozzle fitted to the printer. Line widths, purge lengths and the first-layer test use it. Change it later in Settings.'
+   'The nozzle size can''t change during a print': 'The nozzle size can''t change during a print'
+   'The printer restarts into the recovery OS, where it can''t print. To come back, tap Boot main OS on its screen.': 'The printer restarts into the recovery OS, where it can''t print. To come back, tap Boot main OS on its screen.'
+-  'The printer restarts into the recovery OS. There, check what it found and tap Return to Flashforge to start. Nothing is changed before that tap.': 'The printer restarts into the recovery OS. There, check what it found and tap Return to Flashforge to start. Nothing is changed before that tap.'
+   'The results of the tuning so far. Check them, then Save.': 'The results of the tuning so far. Check them, then Save.'
+   'The results so far, before Save': 'The results so far, before Save'
+   'The temperature to measure, from a cold bed': 'The temperature to measure, from a cold bed'
+@@ -8028,3 +8023,13 @@ translations:
+   "door side": "door side"
+   "carriage side": "carriage side"
+   "seen from below": "seen from below"
++  # Kiln OS: the maker's own firmware back (patch 0177)
++  "Return to {} firmware": "Return to {} firmware"
++  "Return to {} firmware?": "Return to {} firmware?"
++  "Can't return to {} firmware:": "Can't return to {} firmware:"
++  "Restart into the recovery OS to put the {} firmware back": "Restart into the recovery OS to put the {} firmware back"
++  "Restart with the {} firmware in the other slot": "Restart with the {} firmware in the other slot"
++  "Take the memory card out: the {} firmware is still in the printer": "Take the memory card out: the {} firmware is still in the printer"
++  "The printer restarts into the recovery OS. There, check what it found and tap Return to {} to start. Nothing is changed before that tap.": "The printer restarts into the recovery OS. There, check what it found and tap Return to {} to start. Nothing is changed before that tap."
++  "The printer restarts with the {} firmware in its other slot. Your print files stay. To come back, install Kiln OS again with Local Update.": "The printer restarts with the {} firmware in its other slot. Your print files stay. To come back, install Kiln OS again with Local Update."
++  "Switch the printer off and take the memory card out. The {} firmware is still in the printer and starts without the card. To use Kiln OS again, put the card back.": "Switch the printer off and take the memory card out. The {} firmware is still in the printer and starts without the card. To use Kiln OS again, put the card back."
+diff --git a/translations/ru.yml b/translations/ru.yml
+index ab06acc..84ffa9d 100644
+--- a/translations/ru.yml
++++ b/translations/ru.yml
+@@ -2961,12 +2961,9 @@ translations:
+   'Purge box': 'Лоток для отходов'
+   'Remove {}?': 'Удалить {}?'
+   'Restart into the recovery OS (install an update from a USB stick or the web page on port 8080)': 'Перезапуск в систему восстановления (установка обновления с USB-флешки или через веб-страницу на порту 8080)'
+-  'Restart into the recovery OS to put Flashforge''s own firmware back': 'Перезапуск в систему восстановления, чтобы вернуть стоковую прошивку Flashforge'
+   'Restarting into the recovery OS...': 'Перезапуск в систему восстановления...'
+   'Retracting filament': 'Втягивание филамента'
+   'Retracting {}': 'Втягивание: {}'
+-  'Return to Flashforge firmware': 'Вернуть прошивку Flashforge'
+-  'Return to Flashforge firmware?': 'Вернуть прошивку Flashforge?'
+   IFS driver failure: Неисправность драйвера IFS
+   IFS updates without polling: 'Обновления IFS без опроса'
+   'IFS: loading': "IFS: загрузка"
+@@ -5072,7 +5069,6 @@ translations:
+   'The nozzle fitted to the printer. Line widths, purge lengths and the first-layer test use it. Change it later in Settings.': 'Сопло, установленное на принтере. От него зависят ширина линий, длина прочистки и тест первого слоя. Изменить его можно позже в настройках.'
+   'The nozzle size can''t change during a print': 'Размер сопла нельзя изменить во время печати'
+   'The printer restarts into the recovery OS, where it can''t print. To come back, tap Boot main OS on its screen.': 'Принтер перезапустится в систему восстановления, где печать недоступна. Чтобы вернуться, нажмите на её экране «Запустить ОС».'
+-  'The printer restarts into the recovery OS. There, check what it found and tap Return to Flashforge to start. Nothing is changed before that tap.': 'Принтер перезапустится в систему восстановления. Там проверьте, что она нашла, и нажмите «Вернуть Flashforge», чтобы начать. До этого нажатия ничего не меняется.'
+   'The results of the tuning so far. Check them, then Save.': 'Результаты настройки на данный момент. Проверьте их, затем сохраните.'
+   'The results so far, before Save': 'Результаты на данный момент, до сохранения'
+   'The temperature to measure, from a cold bed': 'Температура для измерения, начиная с холодного стола'
+@@ -7945,7 +7941,6 @@ translations:
+   'Calibration stopped. Heaters off, nothing saved.': 'Калибровка остановлена. Нагреватели выключены, ничего не сохранено.'
+   'Can''t boot into recovery: {}': 'Не удалось загрузиться в систему восстановления: {}'
+   'Can''t calibrate now': 'Сейчас калибровка невозможна'
+-  'Can''t return to Flashforge firmware: {}': 'Не удалось вернуть прошивку Flashforge: {}'
+   'Change the nozzle size to {}?': 'Изменить размер сопла на {}?'
+   'Changing the nozzle size... Klipper will restart.': 'Смена размера сопла... Klipper перезапустится.'
+   'Check that every part of the printer answers': 'Проверка, что все узлы принтера отвечают'
+@@ -8076,3 +8071,13 @@ translations:
+   "door side": "сторона дверцы"
+   "carriage side": "сторона каретки"
+   "seen from below": "вид снизу"
++  # Kiln OS: the maker's own firmware back (patch 0177)
++  "Return to {} firmware": "Вернуть прошивку {}"
++  "Return to {} firmware?": "Вернуть прошивку {}?"
++  "Can't return to {} firmware:": "Не удалось вернуть прошивку {}:"
++  "Restart into the recovery OS to put the {} firmware back": "Перезапуск в систему восстановления, чтобы вернуть прошивку {}"
++  "Restart with the {} firmware in the other slot": "Перезапуск с прошивкой {} из второго слота"
++  "Take the memory card out: the {} firmware is still in the printer": "Извлеките карту памяти: прошивка {} осталась в принтере"
++  "The printer restarts into the recovery OS. There, check what it found and tap Return to {} to start. Nothing is changed before that tap.": "Принтер перезапустится в систему восстановления. Там проверьте, что она нашла, и нажмите «Вернуть {}», чтобы начать. До этого нажатия ничего не меняется."
++  "The printer restarts with the {} firmware in its other slot. Your print files stay. To come back, install Kiln OS again with Local Update.": "Принтер перезапустится с прошивкой {} из второго слота. Файлы печати сохранятся. Чтобы вернуться, снова установите Kiln OS через Local Update."
++  "Switch the printer off and take the memory card out. The {} firmware is still in the printer and starts without the card. To use Kiln OS again, put the card back.": "Выключите принтер и извлеките карту памяти. Прошивка {} осталась в принтере и запускается без карты. Чтобы снова пользоваться Kiln OS, верните карту на место."

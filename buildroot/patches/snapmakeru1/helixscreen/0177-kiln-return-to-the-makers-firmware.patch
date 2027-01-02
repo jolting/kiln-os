@@ -1,0 +1,343 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hunter Laux <241397+jolting@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 21:00:00 -0700
+Subject: [PATCH] settings: Return to <maker> firmware, for every printer
+
+The row said "Return to Flashforge firmware" on every printer that lists
+return_stock, and that its recovery OS does it. The printer's description
+(device.json, os.return_stock) now says whose firmware it is and how it
+comes back:
+
+- recovery_os: the recovery OS writes it (AD5X, Creator 5)
+- other_slot: it is still in the other slot, a restart starts it
+  (Snapmaker U1)
+- card_out: Kiln OS runs from a memory card (FLSUN T1 and V400). The row
+  only says what to do: switch off, take the card out. It sends nothing,
+  there is nothing on the printer that could do it.
+
+setting_action_row gets bind_label, for a label with a name in it.
+
+In place of 0170 (a copy of creator5's 0120, which every build has now)
+and 0171 (the U1's texts in place of Flashforge's, by DIEHARDave, whose
+texts these are for the U1).
+
+Upstream: not applicable (Kiln OS specific)
+---
+ include/ui_settings_kiln_recovery.h           | 26 +++++++++--
+ src/ui/ui_settings_kiln_recovery.cpp          | 92 ++++++++++++++++++++++++++++++++-----
+ tests/unit/test_settings_kiln_recovery.cpp    | 22 +++++++++
+ tests/unit/test_settings_system_callbacks.cpp |  4 +-
+ ui_xml/setting_action_row.xml                 |  9 +++-
+ ui_xml/settings_system_overlay.xml            | 10 ++--
+ 6 files changed, 140 insertions(+), 23 deletions(-)
+
+diff --git a/include/ui_settings_kiln_recovery.h b/include/ui_settings_kiln_recovery.h
+index d8d3f00..635359c 100644
+--- a/include/ui_settings_kiln_recovery.h
++++ b/include/ui_settings_kiln_recovery.h
+@@ -97,12 +97,24 @@ void request_return_stock(IMoonrakerClient& client, Done done);
+ /// The row's action: confirm, then request, with a toast for the outcome.
+ void confirm_and_request();
+ 
+-/// Return to Flashforge firmware's action: confirm, then
+-/// request_return_stock, with a toast for the outcome.
++/// How the maker's own firmware comes back: the description's os.return_stock `way`
++enum class ReturnWay {
++    RecoveryOs, ///< the recovery OS writes it (the Flashforge printers)
++    OtherSlot,  ///< it is still in the other slot, a restart is enough (Snapmaker U1)
++    CardOut,    ///< Kiln OS runs from a memory card: without it the maker's starts (FLSUN)
++};
++ReturnWay return_way();
++
++/// Whose firmware: "Flashforge", "Snapmaker", "FLSUN"
++std::string return_firmware();
++
++/// Return to <maker> firmware's action: confirm, then request_return_stock,
++/// with a toast for the outcome. CardOut: only says what to do, by hand
+ void confirm_and_request_return_stock();
+ 
+ /// The rows' subjects: `kiln_boot_recovery_available` and
+-/// `kiln_return_stock_available` (1 shows the row).
++/// `kiln_return_stock_available` (1 shows the row), and the latter's texts
++/// `kiln_return_stock_label` and `kiln_return_stock_text`.
+ class RecoveryRow {
+   public:
+     RecoveryRow() = default;
+@@ -127,7 +139,7 @@ class RecoveryRow {
+     bool boot_recovery() const {
+         return boot_recovery_;
+     }
+-    /// Whether Return to Flashforge firmware is offered now
++    /// Whether Return to <maker> firmware is offered now
+     bool return_stock() const {
+         return return_stock_;
+     }
+@@ -143,6 +155,12 @@ class RecoveryRow {
+     SubjectManager subjects_;
+     helix::Subject available_{};
+     helix::Subject return_stock_available_{};
++    // The row's texts name the maker: written with every answer, so after a change
++    // of the language too
++    helix::Subject return_stock_label_{};
++    helix::Subject return_stock_text_{};
++    char return_stock_label_buf_[96] = "";
++    char return_stock_text_buf_[224] = "";
+     bool subjects_initialized_ = false;
+     bool boot_recovery_ = false;
+     bool return_stock_ = false;
+diff --git a/src/ui/ui_settings_kiln_recovery.cpp b/src/ui/ui_settings_kiln_recovery.cpp
+index 88cf35c..e695a0b 100644
+--- a/src/ui/ui_settings_kiln_recovery.cpp
++++ b/src/ui/ui_settings_kiln_recovery.cpp
+@@ -10,6 +10,7 @@
+ #include "app_globals.h"
+ #include "i_moonraker_client.h"
+ #include "json_utils.h"
++#include "kiln_device.h"
+ #include "lvgl/src/others/translation/lv_translation.h"
+ #include "moonraker_error.h"
+ #include "core/static_panel_registry.h"
+@@ -88,27 +89,34 @@ void send(IMoonrakerClient& client, const char* method, Reply reply, Done done)
+         kTimeoutMs, /*silent=*/true);
+ }
+ 
++constexpr const char* kReturnStock = "os.return_stock";
++
++/// @p text with the maker's name in it
++std::string with(const char* text, const std::string& maker) {
++    return fmt::format(fmt::runtime(text), maker);
++}
++
+ /// Confirm, then @p send_request over the screen's own Moonraker client: a
+-/// toast when the printer restarts, else @p error_format with the reason.
++/// @p restarting toast when the printer restarts, else @p error_format with the reason.
+ /// Nothing when @p offered is false (kiln_os didn't list the feature).
+ void confirm_then(bool offered, const char* title, const char* text,
+-                  void (*send_request)(IMoonrakerClient&, Done), std::string error_format) {
++                  void (*send_request)(IMoonrakerClient&, Done), std::string error_format,
++                  std::string restarting) {
+     if (!available() || !offered) {
+         return;
+     }
+     helix::ui::modal_confirm(
+         title, text, ModalSeverity::Warning, lv_tr("Restart"),
+-        [send_request, error_format = std::move(error_format)] {
++        [send_request, error_format = std::move(error_format), restarting = std::move(restarting)] {
+             IMoonrakerClient* client = get_moonraker_client();
+             if (!client || client->get_connection_state() != ConnectionState::CONNECTED) {
+                 NOTIFY_WARNING("{}", lv_tr("Not connected to the printer"));
+                 return;
+             }
+-            send_request(*client, [error_format](bool rebooting, const std::string& why) {
++            send_request(*client, [error_format, restarting](bool rebooting, const std::string& why) {
+                 if (rebooting) {
+                     ToastManager::instance().show(ToastSeverity::INFO,
+-                                                  lv_tr("Restarting into the recovery OS..."),
+-                                                  5000);
++                                                  restarting.c_str(), 5000);
+                 } else {
+                     NOTIFY_ERROR("{}", fmt::format(fmt::runtime(error_format), why));
+                 }
+@@ -156,14 +164,61 @@ void confirm_and_request() {
+     confirm_then(row().boot_recovery(), lv_tr("Boot into recovery?"),
+                  lv_tr("The printer restarts into the recovery OS, where it can't print. To come "
+                        "back, tap Boot main OS on its screen."),
+-                 &request, lv_tr("Can't boot into recovery: {}"));
++                 &request, lv_tr("Can't boot into recovery: {}"),
++                 lv_tr("Restarting into the recovery OS..."));
++}
++
++ReturnWay return_way() {
++    const std::string way = kiln::param(kReturnStock, "way");
++    return way == "other_slot" ? ReturnWay::OtherSlot
++           : way == "card_out" ? ReturnWay::CardOut
++                               : ReturnWay::RecoveryOs;
++}
++
++std::string return_firmware() {
++    const std::string maker = kiln::param(kReturnStock, "firmware");
++    // (a description from before the parameter: the Flashforge printers')
++    return maker.empty() ? "Flashforge" : maker;
+ }
+ 
+ void confirm_and_request_return_stock() {
+-    confirm_then(row().return_stock(), lv_tr("Return to Flashforge firmware?"),
+-                 lv_tr("The printer restarts into the recovery OS. There, check what it found and "
+-                       "tap Return to Flashforge to start. Nothing is changed before that tap."),
+-                 &request_return_stock, lv_tr("Can't return to Flashforge firmware: {}"));
++    if (!available() || !row().return_stock()) {
++        return;
++    }
++    const std::string maker = return_firmware();
++    const std::string title = with(lv_tr("Return to {} firmware?"), maker);
++    const std::string refused =
++        with(lv_tr("Can't return to {} firmware:"), maker) + " {}";
++    switch (return_way()) {
++    case ReturnWay::CardOut:
++        helix::ui::modal_alert(
++            with(lv_tr("Return to {} firmware"), maker).c_str(),
++            with(lv_tr("Switch the printer off and take the memory card out. The {} firmware is "
++                       "still in the printer and starts without the card. To use Kiln OS again, "
++                       "put the card back."),
++                 maker)
++                .c_str(),
++            ModalSeverity::Info, lv_tr("OK"));
++        return;
++    case ReturnWay::OtherSlot:
++        confirm_then(true, title.c_str(),
++                     with(lv_tr("The printer restarts with the {} firmware in its other slot. Your "
++                                "print files stay. To come back, install Kiln OS again with Local "
++                                "Update."),
++                          maker)
++                         .c_str(),
++                     &request_return_stock, refused, lv_tr("Restarting..."));
++        return;
++    case ReturnWay::RecoveryOs:
++        confirm_then(true, title.c_str(),
++                     with(lv_tr("The printer restarts into the recovery OS. There, check what it "
++                                "found and tap Return to {} to start. Nothing is changed before "
++                                "that tap."),
++                          maker)
++                         .c_str(),
++                     &request_return_stock, refused, lv_tr("Restarting into the recovery OS..."));
++        return;
++    }
+ }
+ 
+ RecoveryRow::~RecoveryRow() {
+@@ -179,6 +234,10 @@ void RecoveryRow::init_subjects() {
+     // firmware: Kiln OS builds, where kiln_os lists the feature (the AD5X's)
+     UI_MANAGED_SUBJECT_INT(available_, 0, "kiln_boot_recovery_available", subjects_);
+     UI_MANAGED_SUBJECT_INT(return_stock_available_, 0, "kiln_return_stock_available", subjects_);
++    UI_MANAGED_SUBJECT_STRING(return_stock_label_, return_stock_label_buf_, "",
++                              "kiln_return_stock_label", subjects_);
++    UI_MANAGED_SUBJECT_STRING(return_stock_text_, return_stock_text_buf_, "",
++                              "kiln_return_stock_text", subjects_);
+     subjects_initialized_ = true;
+     // An answer that came before Settings > System was first opened
+     publish();
+@@ -190,6 +249,17 @@ void RecoveryRow::publish() {
+     }
+     lv_subject_set_int(&available_, boot_recovery_ ? 1 : 0);
+     lv_subject_set_int(&return_stock_available_, return_stock_ ? 1 : 0);
++    const std::string maker = return_firmware();
++    lv_subject_set_string(&return_stock_label_,
++                           with(lv_tr("Return to {} firmware"), maker).c_str());
++    const ReturnWay way = return_way();
++    const char* text =
++        way == ReturnWay::CardOut
++            ? lv_tr("Take the memory card out: the {} firmware is still in the printer")
++        : way == ReturnWay::OtherSlot
++            ? lv_tr("Restart with the {} firmware in the other slot")
++            : lv_tr("Restart into the recovery OS to put the {} firmware back");
++    lv_subject_set_string(&return_stock_text_, with(text, maker).c_str());
+ }
+ 
+ void RecoveryRow::fetch() {
+diff --git a/tests/unit/test_settings_kiln_recovery.cpp b/tests/unit/test_settings_kiln_recovery.cpp
+index bb6dc22..e926cf8 100644
+--- a/tests/unit/test_settings_kiln_recovery.cpp
++++ b/tests/unit/test_settings_kiln_recovery.cpp
+@@ -17,6 +17,7 @@
+ #include "../fake_moonraker_client.h"
+ #include "../lvgl_test_fixture.h"
+ #include "moonraker_error.h"
++#include "on_kiln_printer.h"
+ 
+ #include <optional>
+ #include <string>
+@@ -320,6 +321,27 @@ TEST_CASE_METHOD(KilnRecoveryRowFixture, "Kiln recovery: the rows follow kiln_os
+         CHECK(subject("kiln_boot_recovery_available") == 0);
+         CHECK(subject("kiln_return_stock_available") == 1);
+     }
++    SECTION("each printer names its maker and the way back") {
++        const auto text = [](const char* name) {
++            return std::string(lv_subject_get_string(lv_xml_get_subject(nullptr, name)));
++        };
++        const auto on = [&](const char* printer) {
++            const helix::test::OnKilnPrinter here(printer);
++            fetched(info({"return_stock"}));
++            CHECK(subject("kiln_return_stock_available") == 1);
++            return std::pair(text("kiln_return_stock_label"), text("kiln_return_stock_text"));
++        };
++        const auto [ad5x, ad5x_way] = on(helix::test::kAd5x);
++        CHECK(ad5x == "Return to Flashforge firmware");
++        CHECK(ad5x_way.find("recovery OS") != std::string::npos);
++        CHECK(on(helix::test::kCreator5).first == "Return to Flashforge firmware");
++        const auto [u1, u1_way] = on(helix::test::kSnapmakerU1);
++        CHECK(u1 == "Return to Snapmaker firmware");
++        CHECK(u1_way.find("other slot") != std::string::npos);
++        const auto [v400, v400_way] = on(helix::test::kFlsunV400);
++        CHECK(v400 == "Return to FLSUN firmware");
++        CHECK(v400_way.find("memory card") != std::string::npos);
++    }
+     SECTION("another printer: neither") {
+         fetched(info({"boot_recovery", "return_stock"}));
+         fetched(info({}));
+diff --git a/tests/unit/test_settings_system_callbacks.cpp b/tests/unit/test_settings_system_callbacks.cpp
+index ec16337..6bbadb2 100644
+--- a/tests/unit/test_settings_system_callbacks.cpp
++++ b/tests/unit/test_settings_system_callbacks.cpp
+@@ -270,11 +270,11 @@ TEST_CASE_METHOD(SystemCallbacksFixture,
+     process_lvgl(5);
+ }
+ 
+-// Kiln OS: Return to Flashforge firmware shows where kiln_os lists
++// Kiln OS: Return to <maker> firmware shows where kiln_os lists
+ // return_stock (kiln_return_stock_available) and is greyed while a print is
+ // active.
+ TEST_CASE_METHOD(SystemCallbacksFixture,
+-                 "System page: Return to Flashforge firmware shows on Kiln OS and greys during a "
++                 "System page: Return to the maker's firmware shows on Kiln OS and greys during a "
+                  "print",
+                  "[settings][system_callbacks][kiln]") {
+     lv_subject_t* available = lv_xml_get_subject(nullptr, "kiln_return_stock_available");
+diff --git a/ui_xml/setting_action_row.xml b/ui_xml/setting_action_row.xml
+index 8cf1ea6..637efe2 100644
+--- a/ui_xml/setting_action_row.xml
++++ b/ui_xml/setting_action_row.xml
+@@ -7,6 +7,8 @@
+   <api>
+     <prop name="label" type="string" default="Action"/>
+     <prop name="label_tag" type="string" default=""/>
++    <!-- A string subject for a label with a name in it; pass label="" with it. -->
++    <prop name="bind_label" type="string" default=""/>
+     <prop name="icon" type="string" default=""/>
+     <prop name="description" type="string" default=""/>
+     <prop name="description_tag" type="string" default=""/>
+@@ -59,7 +61,12 @@
+     <lv_obj width="0"
+             height="content" style_pad_all="0" flex_flow="column" style_pad_gap="0" flex_grow="1" scrollable="false"
+             clickable="false" event_bubble="true">
+-      <text_body name="label" width="100%" text="$label" translation_tag="$label_tag" long_mode="wrap">
++      <text_body name="label"
++                 width="100%" text="$label" translation_tag="$label_tag" long_mode="wrap" hidden_if_empty="$label">
++        <bind_style name="label_enabled" subject="$disabled" ref_value="0"/>
++        <bind_style name="label_disabled" subject="$disabled" ref_value="1"/>
++      </text_body>
++      <text_body name="bound_label" width="100%" bind_text="$bind_label" long_mode="wrap" hidden_if_empty="$bind_label">
+         <bind_style name="label_enabled" subject="$disabled" ref_value="0"/>
+         <bind_style name="label_disabled" subject="$disabled" ref_value="1"/>
+       </text_body>
+diff --git a/ui_xml/settings_system_overlay.xml b/ui_xml/settings_system_overlay.xml
+index f4ce7db..b0a3181 100644
+--- a/ui_xml/settings_system_overlay.xml
++++ b/ui_xml/settings_system_overlay.xml
+@@ -138,12 +138,12 @@
+           <bind_flag_if_eq subject="settings_advanced" flag="hidden" ref_value="0"/>
+           <bind_flag_if_eq subject="kiln_boot_recovery_available" flag="hidden" ref_value="0"/>
+         </setting_action_row>
+-        <!-- Kiln OS: machine.kiln_os.return_stock, the recovery OS then offers
+-             Flashforge's firmware back; greyed during a print; only where
+-             kiln_os lists return_stock (the AD5X) -->
++        <!-- Kiln OS: the maker's own firmware back (machine.kiln_os.return_stock); whose it
++             is and how it comes back is in the printer's description (os.return_stock);
++             greyed during a print; only where kiln_os lists return_stock -->
+         <setting_action_row name="row_kiln_return_stock"
+-                            label="Return to Flashforge firmware" icon="undo"
+-                            description="Restart into the recovery OS to put Flashforge's own firmware back"
++                            label="" bind_label="kiln_return_stock_label" icon="undo"
++                            bind_description="kiln_return_stock_text"
+                             callback="on_kiln_return_stock_clicked" disabled="print_active">
+           <bind_flag_if_eq subject="settings_advanced" flag="hidden" ref_value="0"/>
+           <bind_flag_if_eq subject="kiln_return_stock_available" flag="hidden" ref_value="0"/>

@@ -49,11 +49,13 @@ addable = true
 
 ["tool.multi"]
 meaning = "more than one tool"
-params = { count = "int", kind = ["docked_head", "full_tool", "nozzle_swap", "fixed_nozzle", "idex_carriage"], idle_heating = "bool", max_heating = "int" }
+params = { count = "int", kind = ["docked_head", "full_tool", "nozzle_swap", "fixed_nozzle", "idex_carriage"], idle_heating = "bool", max_heating = "int", nozzle_height = ["alignment_bowl", "nozzle_switch", "head_coil"] }
 # idle_heating: a tool not in use may heat where it waits (a dock that
 # stops the ooze); max_heating: hotends that may heat up at once, for the
 # supply's current (0 or missing: no limit). Klipper's kiln_tools reads
 # both from device.json (klipper/common/extras/kiln_tools.py).
+# nozzle_height: what measures each nozzle's height (missing: nothing does);
+# the screen asks it.
 since = "1.20"
 addable = false
 
@@ -280,6 +282,11 @@ addable = true
 
 ["os.return_stock"]
 meaning = "Kiln OS can put the vendor's firmware back"
+params = { firmware = "string", way = ["recovery_os", "other_slot", "card_out"] }
+# What the screen says: whose firmware ("Flashforge"), and how it comes back.
+# recovery_os: the recovery OS writes it; other_slot: it is still in the other
+# slot, a restart starts it; card_out: Kiln OS runs from a memory card, without
+# it the vendor's starts (by hand: no request).
 since = "1.20"
 addable = false
 

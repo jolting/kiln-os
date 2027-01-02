@@ -194,7 +194,7 @@ camera = "runtime"
 "display.touch" = true
 "filament.ifs" = false
 "tool.multi" = false
-"os.return_stock" = true
+"os.return_stock" = { present = true, firmware = "FLSUN", way = "card_out" }
 "os.boot_recovery" = false
 "os.extended_memory" = false
 "os.own_bootloader" = true

@@ -247,7 +247,7 @@ camera = "runtime"
 "filament.ifs" = false
 "filament.lanes" = { present = true, count = 4 }
 "tool.multi" = { present = true, count = 4, kind = "docked_head", idle_heating = true, max_heating = 4 }
-"os.return_stock" = true
+"os.return_stock" = { present = true, firmware = "Snapmaker", way = "other_slot" }
 "os.boot_recovery" = false
 "os.extended_memory" = false
 "os.own_bootloader" = false

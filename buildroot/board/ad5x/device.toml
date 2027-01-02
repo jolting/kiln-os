@@ -308,7 +308,7 @@ notes = "Upstream Klipper pinned in buildroot/package/klipper/klipper.mk; kiln-h
 "power.relay" = true
 "net.ethernet" = true
 camera = true
-"os.return_stock" = true
+"os.return_stock" = { present = true, firmware = "Flashforge", way = "recovery_os" }
 "os.boot_recovery" = true
 "os.extended_memory" = true
 # Added with the feature registry (plugin API 1.22,
