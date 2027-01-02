@@ -27,15 +27,17 @@ The page on screen is read back each frame, so unblank()'s pan to page 0
 clear) the display goes back to page 0, where the boot screen and the
 recovery UI draw. HELIX_FBDEV_PAGEFLIP=0 keeps LVGL's direct drawing.
 
-Upstream: worth offering once tested on more fbdev targets.
+It is on by itself on the Creator 5 only, where it was tried. On another
+printer HELIX_FBDEV_PAGEFLIP=1 turns it on.
 
+Upstream: worth offering once tested on more fbdev targets.
 ---
- src/platform/display/display_backend_fbdev.cpp | 287 +++++++++++++++++++++++++
- src/platform/display/fbdev_signal_clear.cpp    |  11 +
+ src/platform/display/display_backend_fbdev.cpp | 287 +++++++++++++++++++++++++++++++++++
+ src/platform/display/fbdev_signal_clear.cpp    |  11 ++
  2 files changed, 298 insertions(+)
 
 diff --git a/src/platform/display/display_backend_fbdev.cpp b/src/platform/display/display_backend_fbdev.cpp
-index cd351ac0..bb281886 100644
+index cd351ac..e8ff983 100644
 --- a/src/platform/display/display_backend_fbdev.cpp
 +++ b/src/platform/display/display_backend_fbdev.cpp
 @@ -7,6 +7,7 @@
@@ -253,8 +255,8 @@ index cd351ac0..bb281886 100644
 +        spdlog::info("[Fbdev Backend] Page flip off (HELIX_FBDEV_PAGEFLIP={})", env);
 +        return;
 +    }
-+    // Not tried on Kiln OS's AD5X, whose driver may offer it too: only when asked for
-+    if (env == nullptr && helix::kiln::device_id() == "ad5x") {
++    // Tried on Kiln OS's Creator 5 only; elsewhere when asked for (=1)
++    if (env == nullptr && helix::kiln::device_id() != "creator5") {
 +        return;
 +    }
 +    if (lv_linux_fbdev_get_swap_rb(disp)) {
@@ -369,7 +371,7 @@ index cd351ac0..bb281886 100644
      // Prevents dmesg/undervoltage warnings from bleeding through LVGL's partial repaints.
      suppress_console();
 diff --git a/src/platform/display/fbdev_signal_clear.cpp b/src/platform/display/fbdev_signal_clear.cpp
-index 7992b685..2c042edc 100644
+index 7992b68..2c042ed 100644
 --- a/src/platform/display/fbdev_signal_clear.cpp
 +++ b/src/platform/display/fbdev_signal_clear.cpp
 @@ -9,6 +9,8 @@
