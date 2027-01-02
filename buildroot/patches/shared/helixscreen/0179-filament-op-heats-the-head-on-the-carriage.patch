@@ -1,0 +1,154 @@
+A filament op heats the head on the carriage, and puts the old one back
+
+A tool changer's sensors name the new tool seconds before Klipper
+activates its extruder. Purge with a docked tool picked it up, ran on its
+arrival and heated "the active extruder": the head just docked. When
+Klipper then switched, the watched target dropped, which read as the user
+taking the heat away: "Preheat canceled", the purge not run and the docked
+head left at 220 C.
+
+An op with no lane named now heats the head the tool state has on the
+carriage, and a preheat of the active extruder ends when another becomes
+active, its heater put back as it was.
+
+diff --git a/include/filament_op_heater.h b/include/filament_op_heater.h
+index 368251e..ec877ba 100644
+--- a/include/filament_op_heater.h
++++ b/include/filament_op_heater.h
+@@ -372,6 +372,8 @@ class FilamentOpHeater {
+ 
+     void start_heating(Pending p, int send_c, const std::string& material_name);
+     void on_temperature();
++    /// Ends a preheat of the active extruder once another one is active, its heater put back.
++    bool active_extruder_changed();
+     void on_target(int target_deci);
+     void on_lifecycle();
+     /// Whether the print lifecycle moved out from under the pending request: a
+diff --git a/src/ui/filament/filament_op_execute.cpp b/src/ui/filament/filament_op_execute.cpp
+index 63f1d2b..ad7d190 100644
+--- a/src/ui/filament/filament_op_execute.cpp
++++ b/src/ui/filament/filament_op_execute.cpp
+@@ -50,6 +50,13 @@ OpNozzle resolve_op_nozzle(AmsBackend* backend, int slot, PrinterState& state,
+         extruder =
+             ToolState::instance().extruder_name_for_tool(backend->get_slot_info(slot).mapped_tool);
+     }
++    // No lane named: the head on the carriage. A tool changer's sensors name it
++    // some seconds before Klipper activates its extruder, and until then the
++    // active extruder is the head just put away.
++    if (extruder.empty() && ToolState::instance().has_multiple_toolheads()) {
++        extruder = ToolState::instance().extruder_name_for_tool(
++            ToolState::instance().active_tool_index());
++    }
+     lv_subject_t* target = extruder.empty()
+                                ? nullptr
+                                : state.temperature_state().get_extruder_target_subject(extruder);
+diff --git a/src/ui/filament/filament_op_heater.cpp b/src/ui/filament/filament_op_heater.cpp
+index d15373d..d089fd9 100644
+--- a/src/ui/filament/filament_op_heater.cpp
++++ b/src/ui/filament/filament_op_heater.cpp
+@@ -677,8 +677,23 @@ void FilamentOpHeater::abandon(const char* why, const char* toast, bool restore)
+     end_pending(PreheatPhase::Abandoned);
+ }
+ 
++bool FilamentOpHeater::active_extruder_changed() {
++    // A preheat of the active extruder reads the active accessors, which now
++    // speak for another head: the one it heats is no longer watched.
++    if (!pending_ || !pending_->extruder.empty() ||
++        pending_->heater == state_.temperature_state().active_extruder_name()) {
++        return false;
++    }
++    abandon("The active tool changed during the preheat",
++            pending_->req.op == FilamentHeatOp::Load
++                ? lv_tr("Load canceled: the active tool changed")
++                : lv_tr("Preheat canceled"),
++            /*restore=*/!job_holds_machine(state_.print_state().get_print_lifecycle()));
++    return true;
++}
++
+ void FilamentOpHeater::on_temperature() {
+-    if (!pending_) {
++    if (!pending_ || active_extruder_changed()) {
+         return;
+     }
+     lv_subject_t* subject = temp_subject(pending_->extruder);
+@@ -701,7 +716,7 @@ void FilamentOpHeater::on_temperature() {
+ }
+ 
+ void FilamentOpHeater::on_target(int target_deci) {
+-    if (!pending_) {
++    if (!pending_ || active_extruder_changed()) {
+         return;
+     }
+     // The target reaches ours some time after the send, so only a drop from a
+diff --git a/tests/unit/test_filament_op_heater.cpp b/tests/unit/test_filament_op_heater.cpp
+index b4b86fa..aac2194 100644
+--- a/tests/unit/test_filament_op_heater.cpp
++++ b/tests/unit/test_filament_op_heater.cpp
+@@ -1448,6 +1448,67 @@ TEST_CASE_METHOD(HeaterFixture, "A lane on extruder1 heats and cools extruder1,
+     helix::ToolState::instance().init_tools(single);
+ }
+ 
++TEST_CASE_METHOD(HeaterFixture, "A purge heats the head on the carriage, not the one just left",
++                 "[filament][preheat][heater][multi_extruder][tool_arrival]") {
++    // A tool changer's sensors name the new tool seconds before Klipper
++    // activates its extruder. An op that runs in between is the new tool's.
++    state.temperature_state().init_extruders({"extruder", "extruder2"});
++    auto& tools = helix::ToolState::instance();
++    helix::PrinterDiscovery hardware;
++    hardware.parse_objects(nlohmann::json{"toolchanger", "tool T0", "tool T1", "extruder",
++                                          "extruder2"});
++    tools.init_subjects(false);
++    tools.init_tools(hardware);
++    tools.update_from_status({{"tool T0", {{"extruder", "extruder"}}},
++                              {"tool T1", {{"extruder", "extruder2"}}}});
++    set_print_state("standby");
++    state.update_from_status({{"toolhead", {{"extruder", "extruder2"}}},
++                              {"extruder", {{"temperature", 25.0}, {"target", 0.0}}},
++                              {"extruder2", {{"temperature", 25.0}, {"target", 0.0}}}});
++    tools.update_from_status({{"toolchanger", {{"tool_number", 1}}}});
++    drain_all();
++    REQUIRE(state.temperature_state().active_extruder_name() == "extruder2");
++    client.clear_gcode_script_history();
++
++    SECTION("the sensors say T0, Klipper still says extruder2") {
++        tools.update_from_status({{"toolchanger", {{"tool_number", 0}}}});
++        drain_all();
++        FilamentSensorWidgetTestAccess::dispatch_purge(tile);
++        drain_all();
++        REQUIRE(heater->get().pending());
++        CHECK(sent(std::string(kHeatGcode)));
++        CHECK_FALSE(sent("HEATER=extruder2 TARGET="));
++
++        // Klipper catches up, and the purge still waits for T0 to be hot.
++        state.update_from_status({{"toolhead", {{"extruder", "extruder"}}},
++                                  {"extruder", {{"temperature", 90.0}, {"target", 220.0}}}});
++        drain_all();
++        CHECK(heater->get().pending());
++        state.update_from_status({{"extruder", {{"temperature", 220.0}, {"target", 220.0}}}});
++        drain_all();
++        CHECK_FALSE(heater->get().pending());
++        CHECK(sent("PURGE"));
++    }
++    SECTION("the tool changes while the old one heats: the old one goes off") {
++        FilamentSensorWidgetTestAccess::dispatch_purge(tile);
++        drain_all();
++        REQUIRE(sent("HEATER=extruder2 TARGET=220"));
++        state.update_from_status({{"extruder2", {{"temperature", 60.0}, {"target", 220.0}}}});
++        drain_all();
++        REQUIRE(heater->get().pending());
++
++        state.update_from_status({{"toolhead", {{"extruder", "extruder"}}}});
++        drain_all();
++        CHECK_FALSE(heater->get().pending());
++        CHECK(sent("HEATER=extruder2 TARGET=0"));
++        CHECK_FALSE(sent("PURGE"));
++    }
++
++    helix::PrinterDiscovery single;
++    single.parse_objects(nlohmann::json{"extruder"});
++    tools.init_tools(single);
++}
++
+ // A CFS bypass unload
+ 
+ namespace {
